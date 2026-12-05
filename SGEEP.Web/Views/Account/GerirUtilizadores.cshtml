@@ -1,4 +1,5 @@
-@model List<Microsoft.AspNetCore.Identity.IdentityUser>
+@model SGEEP.Web.Models.PaginatedList<Microsoft.AspNetCore.Identity.IdentityUser>
+@using SGEEP.Web.Services
 @{
     ViewData["Title"] = "Gerir Utilizadores";
 }
@@ -14,6 +15,12 @@
             <button class="btn btn-outline-primary" type="submit">
                 <i class="bi bi-search"></i>
             </button>
+            @if (!string.IsNullOrEmpty(ViewBag.Pesquisa))
+            {
+                <a asp-action="GerirUtilizadores" class="btn btn-outline-secondary" title="Limpar pesquisa">
+                    <i class="bi bi-x-lg"></i>
+                </a>
+            }
         </div>
     </form>
 
@@ -24,14 +31,15 @@
                     <tr>
                         <th>Email</th>
                         <th>Confirmado</th>
-                        <th>Bloqueado</th>
+                        <th>Estado</th>
                         <th class="text-end">Ações</th>
                     </tr>
                 </thead>
                 <tbody>
                     @foreach (var user in Model)
                     {
-                        var isLocked = user.LockoutEnd.HasValue && user.LockoutEnd > DateTimeOffset.UtcNow;
+                        var desativada = ContaIdentityService.EstaDesativadaPermanentemente(user);
+                        var bloqueioTemporario = !desativada && user.LockoutEnd.HasValue && user.LockoutEnd > DateTimeOffset.UtcNow;
                         <tr>
                             <td>@user.Email</td>
                             <td>
@@ -45,9 +53,13 @@
                                 }
                             </td>
                             <td>
-                                @if (isLocked)
+                                @if (desativada)
                                 {
-                                    <span class="badge bg-danger">Bloqueado</span>
+                                    <span class="badge bg-secondary">Desativada</span>
+                                }
+                                else if (bloqueioTemporario)
+                                {
+                                    <span class="badge bg-warning text-dark">Bloqueio temporário</span>
                                 }
                                 else
                                 {
@@ -55,15 +67,64 @@
                                 }
                             </td>
                             <td class="text-end">
-                                <a asp-action="ResetPassword" asp-route-userId="@user.Id"
-                                   class="btn btn-sm btn-outline-danger">
-                                    <i class="bi bi-key"></i> Repor Password
-                                </a>
+                                @if (desativada)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled
+                                            title="Reative o utilizador na respetiva ficha antes de repor a password">
+                                        <i class="bi bi-lock"></i> Desativada
+                                    </button>
+                                }
+                                else
+                                {
+                                    <a asp-action="ResetPassword" asp-route-userId="@user.Id"
+                                       class="btn btn-sm btn-outline-danger">
+                                        <i class="bi bi-key"></i> Repor Password
+                                    </a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    @if (!Model.Any())
+                    {
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-4">
+                                <i class="bi bi-inbox fs-3 d-block mb-2"></i>
+                                Nenhum utilizador encontrado.
                             </td>
                         </tr>
                     }
                 </tbody>
             </table>
+
+            @if (Model.TotalPages > 1)
+            {
+                <nav class="d-flex justify-content-center py-3">
+                    <ul class="pagination mb-0">
+                        <li class="page-item @(!Model.HasPreviousPage ? "disabled" : "")">
+                            <a class="page-link" asp-action="GerirUtilizadores"
+                               asp-route-pagina="@(Model.PageIndex - 1)"
+                               asp-route-pesquisa="@ViewBag.Pesquisa">
+                                <i class="bi bi-chevron-left"></i>
+                            </a>
+                        </li>
+                        @for (int i = 1; i <= Model.TotalPages; i++)
+                        {
+                            <li class="page-item @(i == Model.PageIndex ? "active" : "")">
+                                <a class="page-link" asp-action="GerirUtilizadores"
+                                   asp-route-pagina="@i"
+                                   asp-route-pesquisa="@ViewBag.Pesquisa">@i</a>
+                            </li>
+                        }
+                        <li class="page-item @(!Model.HasNextPage ? "disabled" : "")">
+                            <a class="page-link" asp-action="GerirUtilizadores"
+                               asp-route-pagina="@(Model.PageIndex + 1)"
+                               asp-route-pesquisa="@ViewBag.Pesquisa">
+                                <i class="bi bi-chevron-right"></i>
+                            </a>
+                        </li>
+                    </ul>
+                </nav>
+            }
         </div>
     </div>
 </div>

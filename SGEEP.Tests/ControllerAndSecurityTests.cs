@@ -508,5 +508,79 @@ namespace SGEEP.Tests
             Assert.Equal("ChangePassword", redirect.ActionName);
             Assert.Equal("Account", redirect.ControllerName);
         }
+
+        [Fact]
+        public async Task AlunosController_CreateInativo_RespeitaAtivoEBloqueiaConta()
+        {
+            using var db = TestDbHelper.CreateContext(nameof(AlunosController_CreateInativo_RespeitaAtivoEBloqueiaConta));
+            db.Cursos.Add(new Curso { Id = 1, Nome = "Programação", Codigo = "PRG", Ativo = true });
+            await db.SaveChangesAsync();
+
+            IdentityUser? criado = null;
+            var um = CriarMockUserManager();
+            um.Setup(x => x.FindByEmailAsync(It.IsAny<string>())).ReturnsAsync((IdentityUser?)null);
+            um.Setup(x => x.CreateAsync(It.IsAny<IdentityUser>(), It.IsAny<string>()))
+                .Callback<IdentityUser, string>((u, _) => criado = u)
+                .ReturnsAsync(IdentityResult.Success);
+            um.Setup(x => x.FindByIdAsync(It.IsAny<string>())).ReturnsAsync(() => criado);
+            um.Setup(x => x.AddToRoleAsync(It.IsAny<IdentityUser>(), It.IsAny<string>())).ReturnsAsync(IdentityResult.Success);
+            um.Setup(x => x.AddClaimAsync(It.IsAny<IdentityUser>(), It.IsAny<Claim>())).ReturnsAsync(IdentityResult.Success);
+            um.Setup(x => x.SetLockoutEnabledAsync(It.IsAny<IdentityUser>(), true)).ReturnsAsync(IdentityResult.Success);
+            um.Setup(x => x.SetLockoutEndDateAsync(It.IsAny<IdentityUser>(), DateTimeOffset.MaxValue)).ReturnsAsync(IdentityResult.Success);
+            um.Setup(x => x.UpdateSecurityStampAsync(It.IsAny<IdentityUser>())).ReturnsAsync(IdentityResult.Success);
+
+            var admin = CriarPrincipal("admin-1", "admin@sgeep.pt", "Administrador");
+            var conta = new ContaIdentityService(um.Object, Mock.Of<ILogger<ContaIdentityService>>());
+            var controller = new AlunosController(db, um.Object, CriarAuditoria(db, admin), Mock.Of<IEmailService>(), conta);
+            ConfigurarController(controller, admin);
+
+            var res = await controller.Create(new AlunoViewModel
+            {
+                Nome = "Aluno Inativo",
+                Email = "inativo@escola.pt",
+                NIF = "123456789",
+                NumeroAluno = "2026999",
+                Turma = "12A",
+                CursoId = 1,
+                Ativo = false
+            });
+
+            Assert.IsType<RedirectToActionResult>(res);
+            var aluno = await db.Alunos.SingleAsync();
+            Assert.False(aluno.Ativo);
+            um.Verify(x => x.SetLockoutEndDateAsync(It.IsAny<IdentityUser>(), DateTimeOffset.MaxValue), Times.Once);
+            um.Verify(x => x.UpdateSecurityStampAsync(It.IsAny<IdentityUser>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task RegistoHorasController_Apagar_BloqueiaEmEstagioNaoAtivo()
+        {
+            using var db = TestDbHelper.CreateContext(nameof(RegistoHorasController_Apagar_BloqueiaEmEstagioNaoAtivo));
+            var (_, _, _, _, _, _, estagio) = await SemearCenarioBaseAsync(db);
+            estagio.Estado = EstadoEstagio.Cancelado;
+            var registo = new RegistoHoras
+            {
+                EstagioId = estagio.Id,
+                Data = DateOnly.FromDateTime(DateTime.Today.AddDays(-1)),
+                HoraEntrada = new TimeOnly(9, 0),
+                HoraSaida = new TimeOnly(17, 0),
+                Estado = EstadoHoras.Pendente
+            };
+            db.RegistoHoras.Add(registo);
+            await db.SaveChangesAsync();
+
+            var um = CriarMockUserManager();
+            um.Setup(x => x.GetUserId(It.IsAny<ClaimsPrincipal>())).Returns("aluno-1");
+            var alunoUser = CriarPrincipal("aluno-1", "a1@escola.pt", "Aluno");
+
+            var controller = new RegistoHorasController(
+                db, um.Object, new NotificacaoService(db), CriarAuditoria(db, alunoUser), Mock.Of<IEmailService>());
+            ConfigurarController(controller, alunoUser);
+
+            var res = await controller.Apagar(registo.Id);
+            Assert.IsType<RedirectToActionResult>(res);
+            Assert.NotNull(controller.TempData["Erro"]);
+            Assert.NotNull(await db.RegistoHoras.FindAsync(registo.Id));
+        }
     }
 }

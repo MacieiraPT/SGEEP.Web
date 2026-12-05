@@ -43,5 +43,12 @@
     // arranque — o operador deve mudar a password no primeiro acesso.
     "AdminEmail": "admin@sgeep.pt",
     "AdminPassword": ""
+  },
+  "ForwardedHeaders": {
+    // Opcional: necessário atrás de reverse proxies não-loopback (Docker, Render, Railway, Azure, Nginx).
+    // Prefira listar IPs/redes explícitas. Ative TrustAllProxies apenas em PaaS geridos atrás de ingress controlado.
+    "TrustAllProxies": false,
+    "KnownProxies": [],
+    "KnownNetworks": []
   }
 }

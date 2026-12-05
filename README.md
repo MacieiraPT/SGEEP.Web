@@ -4,12 +4,12 @@
 
 **Sistema de Gestão de Estágios para Escolas Profissionais**
 
-Plataforma web full-stack em **ASP.NET Core 8 MVC** para gerir todo o ciclo de vida da Formação em Contexto de Trabalho (FCT) — da atribuição de estágios à validação de horas, submissão de relatórios, avaliação final e auditoria.
+Plataforma web full-stack em **ASP.NET Core 10 MVC** para gerir todo o ciclo de vida da Formação em Contexto de Trabalho (FCT) — da atribuição de estágios à validação de horas, submissão de relatórios, avaliação final e auditoria.
 
 <br />
 
 [![CI](https://github.com/MacieiraPT/SGEEP.Web/actions/workflows/ci.yml/badge.svg)](https://github.com/MacieiraPT/SGEEP.Web/actions/workflows/ci.yml)
-![.NET 8](https://img.shields.io/badge/.NET-8.0-111111?style=flat&logo=dotnet&logoColor=white)
+![.NET 10 LTS](https://img.shields.io/badge/.NET-10.0%20LTS-111111?style=flat&logo=dotnet&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-111111?style=flat&logo=postgresql&logoColor=white)
 ![Supabase Storage](https://img.shields.io/badge/Supabase-Storage-111111?style=flat&logo=supabase&logoColor=white)
 ![Bootstrap](https://img.shields.io/badge/Bootstrap-5.3.3-111111?style=flat&logo=bootstrap&logoColor=white)
@@ -59,7 +59,7 @@ O projeto segue uma arquitetura em camadas com separação explícita entre dom�
 ```mermaid
 flowchart LR
     Web["SGEEP.Web<br/>(MVC, Razor Views, Services, Middleware)"]
-    Infra["SGEEP.Infrastructure<br/>(EF Core 8, Npgsql, Migrations)"]
+    Infra["SGEEP.Infrastructure<br/>(EF Core 10, Npgsql, Migrations)"]
     Core["SGEEP.Core<br/>(Entidades e Enums)"]
     Tests["SGEEP.Tests<br/>(xUnit, Moq, InMemory DB)"]
 
@@ -105,7 +105,7 @@ SGEEP.Web/
 ├── SGEEP.Infrastructure/      # Camada de dados
 │   ├── Data/                  # ApplicationDbContext (Identity + 8 cursos base)
 │   └── Migrations/            # Migrações EF Core para PostgreSQL
-├── SGEEP.Web/                 # Aplicação ASP.NET Core 8 MVC
+├── SGEEP.Web/                 # Aplicação ASP.NET Core 10 MVC
 │   ├── SGEEP.Web.sln          # Ficheiro de solução
 │   ├── Areas/Identity/        # Login, Logout e overrides de segurança do Identity
 │   ├── Controllers/           # 16 controllers MVC
@@ -116,7 +116,7 @@ SGEEP.Web/
 │   ├── Services/              # Auditoria, Notificacoes, ContaIdentity, Email, SupabaseStorage
 │   ├── Validation/            # NifValidationAttribute (NIF português módulo 11)
 │   ├── Views/                 # Views Razor e _Layout partilhado
-│   └── wwwroot/               # Tema CSS (sgeep-theme.css), JS CSP-safe (site.js) e libs
+│   └── wwwroot/               # Tema CSS (sgeep-theme.css), JS CSP-safe (site.js) e jQuery
 └── SGEEP.Tests/               # Testes unitários, de controllers e de segurança
 ```
 
@@ -124,12 +124,12 @@ SGEEP.Web/
 
 ## 🛠 Stack Tecnológica
 
-- **Backend**: .NET 8.0 · ASP.NET Core MVC & Razor Pages · Entity Framework Core 8 · ASP.NET Core Identity
+- **Backend**: .NET 10.0 (LTS) · ASP.NET Core MVC & Razor Pages · Entity Framework Core 10 · ASP.NET Core Identity
 - **Base de Dados**: PostgreSQL via `Npgsql.EntityFrameworkCore.PostgreSQL`
-- **Armazenamento**: Supabase Storage (`Supabase.Storage`)
+- **Armazenamento**: Supabase Storage (`Supabase.Storage` v8)
 - **Documentos**: QuestPDF (PDF) · ClosedXML (Excel XLSX)
-- **Email**: MailKit / MimeKit
-- **Frontend**: Bootstrap 5.3.3 · Bootstrap Icons 1.11.3 · jQuery Validation · Tema monocromático em [DESIGN.md](DESIGN.md) (`Inter` + `Cal Sans`)
+- **Email**: MailKit 5 / MimeKit.Core
+- **Frontend**: Bootstrap 5.3.3 · Bootstrap Icons 1.11.3 (CDN com SRI SHA-384) · jQuery Validation · Tema monocromático em [DESIGN.md](DESIGN.md) (`Inter` + `Cal Sans`)
 
 ---
 
@@ -137,7 +137,7 @@ SGEEP.Web/
 
 ### Pré-requisitos
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 10 SDK (LTS)](https://dotnet.microsoft.com/download/dotnet/10.0)
 - [PostgreSQL 14+](https://www.postgresql.org/) (local ou gerido, p. ex. Supabase)
 - Bucket privado no [Supabase Storage](https://supabase.com/docs/guides/storage) *(necessário para upload/download de relatórios)*
 
@@ -182,7 +182,7 @@ A aplicação fica disponível em:
 | :--- | :---: | :--- | :--- |
 | `ConnectionStrings__DefaultConnection` | Sim | — | String de ligação PostgreSQL *(use `SSL Mode=Require` sem `Trust Server Certificate=true` em produção)*. |
 | `Supabase__Url` | Para relatórios | — | URL do projeto Supabase (`https://<ref>.supabase.co`). |
-| `Supabase__ServiceKey` | Para relatórios | — | Chave `service_role` (apenas servidor — nunca expor ao cliente). |
+| `Supabase__ServiceKey` | Para relatórios | — | Chave `service_role` / secret (apenas servidor — nunca expor ao cliente). |
 | `Supabase__NomeBucket` | Não | `relatorios` | Nome do bucket privado no Supabase Storage. |
 | `Supabase__SignedUrlSegundos` | Não | `60` | Validade (em segundos) dos URLs assinados de download. |
 | `Supabase__TimeoutSegundos` | Não | `60` | Timeout (em segundos) para operações de storage. |
@@ -194,6 +194,8 @@ A aplicação fica disponível em:
 | `Email__NomeRemetente` | Não | `SGEEP` | Nome apresentado no remetente. |
 | `Seed__AdminEmail` | Não | `admin@sgeep.pt` | Email da conta administradora inicial. |
 | `Seed__AdminPassword` | Não | *(aleatória)* | Password inicial do administrador (obrigatório alterar no 1.º login). |
+| `ForwardedHeaders__KnownProxies__0` | Não | loopback | IP(s) explícito(s) de reverse proxies confiáveis (ou `KnownNetworks__0` em formato CIDR). |
+| `ForwardedHeaders__TrustAllProxies` | Não | `false` | Apenas para plataformas PaaS geridas atrás de ingress controlado com IPs efémeros. |
 
 ---
 

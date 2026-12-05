@@ -1,4 +1,4 @@
-﻿@model SGEEP.Web.Models.ViewModels.RegistoHorasViewModel
+@model SGEEP.Web.Models.ViewModels.RegistoHorasViewModel
 @{
     ViewData["Title"] = "Registar Horas";
 }
@@ -15,6 +15,7 @@
                 <div class="card-body">
                     <form asp-action="Create" method="post">
                         @Html.AntiForgeryToken()
+                        <div asp-validation-summary="ModelOnly" class="alert alert-danger mb-3" role="alert"></div>
                         <input type="hidden" asp-for="EstagioId" />
                         <div class="row g-3">
                             <div class="col-12">

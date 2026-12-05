@@ -275,6 +275,12 @@ namespace SGEEP.Web.Controllers
 
             if (!await TemAcesso(registo.Estagio)) return Forbid();
 
+            if (registo.Estagio.Estado != EstadoEstagio.Ativo)
+            {
+                TempData["Erro"] = "Só é possível apagar registos de estágios ativos.";
+                return RedirectToAction(nameof(Index), new { estagioId = registo.EstagioId });
+            }
+
             if (registo.Estado != EstadoHoras.Pendente)
             {
                 TempData["Erro"] = "Só é possível apagar registos pendentes.";

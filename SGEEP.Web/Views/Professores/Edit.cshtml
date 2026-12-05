@@ -1,4 +1,4 @@
-﻿@model SGEEP.Web.Models.ViewModels.ProfessorViewModel
+@model SGEEP.Web.Models.ViewModels.ProfessorViewModel
 @{
     ViewData["Title"] = "Editar Professor";
 }
@@ -15,6 +15,7 @@
                 <div class="card-body">
                     <form asp-action="Edit" method="post">
                         @Html.AntiForgeryToken()
+                        <div asp-validation-summary="ModelOnly" class="alert alert-danger mb-3" role="alert"></div>
                         <input type="hidden" asp-for="Id" />
                         <div class="row g-3">
                             <div class="col-12">
@@ -56,6 +57,7 @@
                                     <input asp-for="Ativo" class="form-check-input" />
                                     <label asp-for="Ativo" class="form-check-label">Professor Ativo</label>
                                 </div>
+                                <span asp-validation-for="Ativo" class="text-danger small d-block"></span>
                             </div>
                         </div>
                         <hr />
