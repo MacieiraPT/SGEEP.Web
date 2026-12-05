@@ -1,4 +1,4 @@
-﻿@model SGEEP.Web.Models.PaginatedList<SGEEP.Core.Entities.Empresa>
+@model SGEEP.Web.Models.PaginatedList<SGEEP.Core.Entities.Empresa>
 @{
     ViewData["Title"] = "Empresas";
 }
@@ -10,27 +10,14 @@
             <a asp-controller="Export" asp-action="EmpresasExcel" class="btn btn-success">
                 <i class="bi bi-file-earmark-excel"></i> Excel
             </a>
-            <a asp-action="Create" class="btn btn-primary">
-                <i class="bi bi-building-add"></i> Nova Empresa
-            </a>
+            @if (User.IsInRole("Administrador"))
+            {
+                <a asp-action="Create" class="btn btn-primary">
+                    <i class="bi bi-building-add"></i> Nova Empresa
+                </a>
+            }
         </div>
     </div>
-
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            <i class="bi bi-check-circle"></i> @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
-    @if (TempData["Erro"] != null)
-    {
-        <div class="alert alert-danger alert-dismissible fade show">
-            <i class="bi bi-exclamation-triangle"></i> @TempData["Erro"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
 
     <div class="card shadow">
         <div class="card-header bg-white">
@@ -86,15 +73,21 @@
                                        class="btn btn-sm btn-outline-info" title="Ver">
                                         <i class="bi bi-eye"></i>
                                     </a>
-                                    <a asp-action="Edit" asp-route-id="@empresa.Id"
-                                       class="btn btn-sm btn-outline-warning" title="Editar">
-                                        <i class="bi bi-pencil"></i>
-                                    </a>
-                                    <button type="button" class="btn btn-sm btn-outline-danger"
-                                            title="Desativar"
-                                            onclick="confirmarDelete(@empresa.Id, '@empresa.Nome')">
-                                        <i class="bi bi-building-x"></i>
-                                    </button>
+                                    @if (User.IsInRole("Administrador"))
+                                    {
+                                        <a asp-action="Edit" asp-route-id="@empresa.Id"
+                                           class="btn btn-sm btn-outline-warning" title="Editar">
+                                            <i class="bi bi-pencil"></i>
+                                        </a>
+                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                title="Desativar"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#modalDelete"
+                                                data-sg-form-action="@Url.Action("Delete", new { id = empresa.Id })"
+                                                data-sg-label="@empresa.Nome">
+                                            <i class="bi bi-building-x"></i>
+                                        </button>
+                                    }
                                 </td>
                             </tr>
                         }
@@ -154,14 +147,14 @@
                         data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                Tens a certeza que queres desativar a empresa <strong id="nomeEmpresa"></strong>?
+                Tens a certeza que queres desativar a empresa <strong id="nomeEmpresa" data-sg-confirm-label></strong>?
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary"
                         data-bs-dismiss="modal">
                     Cancelar
                 </button>
-                <form id="formDelete" method="post">
+                <form id="formDelete" method="post" data-sg-confirm-form>
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-danger">
                         <i class="bi bi-building-x"></i> Desativar
@@ -171,13 +164,3 @@
         </div>
     </div>
 </div>
-
-@section Scripts {
-    <script>
-        function confirmarDelete(id, nome) {
-            document.getElementById('nomeEmpresa').textContent = nome;
-            document.getElementById('formDelete').action = '/Empresas/Delete/' + id;
-            new bootstrap.Modal(document.getElementById('modalDelete')).show();
-        }
-    </script>
-}

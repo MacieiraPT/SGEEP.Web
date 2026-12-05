@@ -1,10 +1,12 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
 using SGEEP.Core.Enums;
 using SGEEP.Infrastructure.Data;
+using SGEEP.Web.Helpers;
 using SGEEP.Web.Models;
 using SGEEP.Web.Models.ViewModels;
 using SGEEP.Web.Services;
@@ -19,7 +21,11 @@ namespace SGEEP.Web.Controllers
         private readonly AuditoriaService _auditoria;
         private readonly IEmailService _emailService;
 
-        public EstagiosController(ApplicationDbContext context, NotificacaoService notificacaoService, AuditoriaService auditoria, IEmailService emailService)
+        public EstagiosController(
+            ApplicationDbContext context,
+            NotificacaoService notificacaoService,
+            AuditoriaService auditoria,
+            IEmailService emailService)
         {
             _context = context;
             _notificacaoService = notificacaoService;
@@ -27,45 +33,36 @@ namespace SGEEP.Web.Controllers
             _emailService = emailService;
         }
 
+        private bool EhApenasProfessor() =>
+            User.IsInRole("Professor") && !User.IsInRole("Administrador");
+
         // GET: Estagios
         public async Task<IActionResult> Index(string? pesquisa, EstadoEstagio? estado, int? pagina)
         {
             var query = _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Empresa)
                 .Include(e => e.Professor)
                 .AsQueryable();
 
-            // Professor só vê os seus estágios
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var userEmail = User.Identity!.Name;
-                var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
+                var professor = await ObterProfessorAtualAsync();
+                if (professor == null) return Forbid();
 
-                if (professor == null)
-                {
-                    TempData["Erro"] = "Perfil de professor não encontrado.";
-                    return View(new PaginatedList<Estagio>(new List<Estagio>(), 0, 1, 15));
-                }
+                // Diretor de Curso vê os estágios do seu curso; professor normal só os seus.
+                query = professor.DiretorCurso
+                    ? query.Where(e => e.ProfessorId == professor.Id || e.Aluno.CursoId == professor.CursoId)
+                    : query.Where(e => e.ProfessorId == professor.Id);
 
-                query = query.Where(e => e.ProfessorId == professor.Id);
+                ViewBag.EhDiretorCurso = professor.DiretorCurso;
             }
 
-            if (!string.IsNullOrEmpty(pesquisa))
-                query = query.Where(e =>
-                    e.Aluno.Nome.Contains(pesquisa) ||
-                    e.Empresa.Nome.Contains(pesquisa));
+            query = query.FiltrarContem(_context, pesquisa, e => e.Aluno.Nome, e => e.Empresa.Nome);
 
             if (estado.HasValue)
                 query = query.Where(e => e.Estado == estado);
-
-            // Para mostrar/esconder botão "Novo Estágio" na view
-            if (User.IsInRole("Professor"))
-            {
-                var dc = await ObterProfessorDC();
-                ViewBag.EhDiretorCurso = dc != null;
-            }
 
             ViewBag.Pesquisa = pesquisa;
             ViewBag.Estado = estado;
@@ -82,25 +79,29 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno).ThenInclude(a => a.Curso)
                 .Include(e => e.Empresa)
                 .Include(e => e.Professor)
                 .Include(e => e.RegistoHoras)
                 .Include(e => e.Relatorios)
                 .Include(e => e.Avaliacao)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(e => e.Id == id);
 
             if (estagio == null) return NotFound();
 
-            // Professor só pode ver os seus estágios
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var userEmail = User.Identity!.Name;
-                var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.Email == userEmail);
+                var professor = await ObterProfessorAtualAsync();
+                if (professor == null) return Forbid();
 
-                if (estagio.ProfessorId != professor?.Id)
+                var ehOrientador = estagio.ProfessorId == professor.Id;
+                var ehDcDoCurso = professor.DiretorCurso && estagio.Aluno?.CursoId == professor.CursoId;
+                if (!ehOrientador && !ehDcDoCurso)
                     return Forbid();
+
+                ViewBag.EhDiretorCurso = ehDcDoCurso;
             }
 
             return View(estagio);
@@ -110,7 +111,7 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Professor")]
         public async Task<IActionResult> Create()
         {
-            var professor = await ObterProfessorDC();
+            var professor = await ObterProfessorDCAsync();
             if (professor == null)
             {
                 TempData["Erro"] = "Apenas Diretores de Curso podem criar estágios.";
@@ -124,7 +125,7 @@ namespace SGEEP.Web.Controllers
                 ProfessorId = professor.Id
             };
 
-            await PopularDropdowns(vm);
+            await PopularDropdowns(vm, professor);
             return View(vm);
         }
 
@@ -134,7 +135,7 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Professor")]
         public async Task<IActionResult> Create(EstagioViewModel vm)
         {
-            var professor = await ObterProfessorDC();
+            var professor = await ObterProfessorDCAsync();
             if (professor == null)
             {
                 TempData["Erro"] = "Apenas Diretores de Curso podem criar estágios.";
@@ -143,38 +144,36 @@ namespace SGEEP.Web.Controllers
 
             // Forçar ProfessorId do DC
             vm.ProfessorId = professor.Id;
+            ModelState.Remove(nameof(vm.ProfessorId));
 
             if (!ModelState.IsValid)
             {
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
-            // Validar datas
             if (vm.DataFim <= vm.DataInicio)
             {
                 ModelState.AddModelError("DataFim", "A data de fim deve ser posterior à data de início.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
-            // Validar que o aluno pertence ao curso do DC
             var aluno = await _context.Alunos.FirstOrDefaultAsync(a => a.Id == vm.AlunoId && a.Ativo);
             if (aluno == null)
             {
                 ModelState.AddModelError("AlunoId", "O aluno selecionado não está ativo.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
             if (aluno.CursoId != professor.CursoId)
             {
                 ModelState.AddModelError("AlunoId", "O aluno não pertence ao seu curso.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
-            // Verificar se aluno já tem estágio ativo
             var temEstagioAtivo = await _context.Estagios
                 .AnyAsync(e => e.AlunoId == vm.AlunoId &&
                     (e.Estado == EstadoEstagio.Ativo || e.Estado == EstadoEstagio.Pendente));
@@ -182,7 +181,7 @@ namespace SGEEP.Web.Controllers
             if (temEstagioAtivo)
             {
                 ModelState.AddModelError("AlunoId", "Este aluno já tem um estágio ativo ou pendente.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
@@ -190,7 +189,7 @@ namespace SGEEP.Web.Controllers
             if (!empresaAtiva)
             {
                 ModelState.AddModelError("EmpresaId", "A empresa selecionada não está ativa.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
@@ -210,6 +209,9 @@ namespace SGEEP.Web.Controllers
             _context.Estagios.Add(estagio);
             await _context.SaveChangesAsync();
 
+            await _auditoria.RegistarAsync("Criar", "Estagio", estagio.Id,
+                $"Estágio #{estagio.Id} criado para aluno '{aluno.Nome}' (Empresa #{estagio.EmpresaId})");
+
             TempData["Sucesso"] = "Estágio criado com sucesso!";
             return RedirectToAction(nameof(Index));
         }
@@ -220,10 +222,9 @@ namespace SGEEP.Web.Controllers
             var estagio = await _context.Estagios.FindAsync(id);
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, professor) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
-            // Não permitir editar estágios concluídos ou cancelados
             if (estagio.Estado == EstadoEstagio.Concluido ||
                 estagio.Estado == EstadoEstagio.Cancelado)
             {
@@ -245,7 +246,7 @@ namespace SGEEP.Web.Controllers
                 Estado = estagio.Estado
             };
 
-            await PopularDropdowns(vm);
+            await PopularDropdowns(vm, professor);
             return View(vm);
         }
 
@@ -254,26 +255,13 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit(int id, EstagioViewModel vm)
         {
-            if (!ModelState.IsValid)
-            {
-                await PopularDropdowns(vm);
-                return View(vm);
-            }
-
+            // Autorização e existência ANTES de validar ModelState ou popular dropdowns
             var estagio = await _context.Estagios.FindAsync(id);
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, professor) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
-            if (vm.DataFim <= vm.DataInicio)
-            {
-                ModelState.AddModelError("DataFim", "A data de fim deve ser posterior à data de início.");
-                await PopularDropdowns(vm);
-                return View(vm);
-            }
-
-            // Não permitir editar estágios concluídos ou cancelados
             if (estagio.Estado == EstadoEstagio.Concluido ||
                 estagio.Estado == EstadoEstagio.Cancelado)
             {
@@ -281,7 +269,43 @@ namespace SGEEP.Web.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            // Validar que as novas datas não invalidam registos de horas existentes
+            // O aluno nunca é alterado via edição; o professor só pode ser reatribuído por Admin
+            vm.AlunoId = estagio.AlunoId;
+            ModelState.Remove(nameof(vm.AlunoId));
+            if (!User.IsInRole("Administrador"))
+            {
+                vm.ProfessorId = estagio.ProfessorId;
+                ModelState.Remove(nameof(vm.ProfessorId));
+            }
+
+            if (!ModelState.IsValid)
+            {
+                await PopularDropdowns(vm, professor);
+                return View(vm);
+            }
+
+            if (vm.DataFim <= vm.DataInicio)
+            {
+                ModelState.AddModelError("DataFim", "A data de fim deve ser posterior à data de início.");
+                await PopularDropdowns(vm, professor);
+                return View(vm);
+            }
+
+            if (!await _context.Empresas.AnyAsync(e => e.Id == vm.EmpresaId && e.Ativa))
+            {
+                ModelState.AddModelError("EmpresaId", "A empresa selecionada não existe ou não está ativa.");
+                await PopularDropdowns(vm, professor);
+                return View(vm);
+            }
+
+            if (User.IsInRole("Administrador") &&
+                !await _context.Professores.AnyAsync(p => p.Id == vm.ProfessorId && p.Ativo))
+            {
+                ModelState.AddModelError("ProfessorId", "O professor selecionado não existe ou não está ativo.");
+                await PopularDropdowns(vm, professor);
+                return View(vm);
+            }
+
             var dataInicioNova = DateOnly.FromDateTime(vm.DataInicio);
             var dataFimNova = DateOnly.FromDateTime(vm.DataFim);
             var registosForaDoPeriodo = await _context.RegistoHoras
@@ -290,12 +314,11 @@ namespace SGEEP.Web.Controllers
             if (registosForaDoPeriodo)
             {
                 ModelState.AddModelError("DataInicio", "Existem registos de horas fora do novo período. Ajuste as datas ou remova os registos primeiro.");
-                await PopularDropdowns(vm);
+                await PopularDropdowns(vm, professor);
                 return View(vm);
             }
 
             estagio.EmpresaId = vm.EmpresaId;
-            // Apenas administradores podem reatribuir o professor orientador
             if (User.IsInRole("Administrador"))
                 estagio.ProfessorId = vm.ProfessorId;
             estagio.DataInicio = vm.DataInicio;
@@ -303,9 +326,10 @@ namespace SGEEP.Web.Controllers
             estagio.LocalEstagio = vm.LocalEstagio;
             estagio.TotalHorasPrevistas = vm.TotalHorasPrevistas;
             estagio.Observacoes = vm.Observacoes;
-            // Estado não é alterável via edição — usar ações específicas (Ativar/Cancelar/Concluir)
 
             await _context.SaveChangesAsync();
+
+            await _auditoria.RegistarAsync("Editar", "Estagio", estagio.Id, $"Estágio #{estagio.Id} editado");
 
             TempData["Sucesso"] = "Estágio atualizado com sucesso!";
             return RedirectToAction(nameof(Index));
@@ -322,8 +346,8 @@ namespace SGEEP.Web.Controllers
                 .FirstOrDefaultAsync(e => e.Id == id);
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, _) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
             if (estagio.Estado != EstadoEstagio.Pendente)
             {
@@ -334,17 +358,16 @@ namespace SGEEP.Web.Controllers
             estagio.Estado = EstadoEstagio.Ativo;
             await _context.SaveChangesAsync();
 
-            // Notificar aluno
+            await _auditoria.RegistarAsync("Ativar", "Estagio", estagio.Id, $"Estágio #{estagio.Id} ativado");
+
             if (!string.IsNullOrEmpty(estagio.Aluno?.ApplicationUserId))
                 await _notificacaoService.CriarAsync(estagio.Aluno.ApplicationUserId,
                     "Estágio Ativado", $"O seu estágio na empresa {estagio.Empresa?.Nome} foi ativado.");
 
-            // Notificar empresa
             if (!string.IsNullOrEmpty(estagio.Empresa?.ApplicationUserId))
                 await _notificacaoService.CriarAsync(estagio.Empresa.ApplicationUserId,
                     "Novo Estágio Ativo", $"O estágio do aluno {estagio.Aluno?.Nome} foi ativado.");
 
-            // Enviar email ao aluno
             if (!string.IsNullOrEmpty(estagio.Aluno?.Email))
                 await _emailService.EnviarAsync(estagio.Aluno.Email,
                     "SGEEP — Estágio Ativado",
@@ -353,7 +376,6 @@ namespace SGEEP.Web.Controllers
                         $"<p>O seu estágio na empresa <strong>{EmailTemplates.Texto(estagio.Empresa?.Nome)}</strong> foi {EmailTemplates.BadgeEstado("ativado", "sucesso")}.</p>" +
                         EmailTemplates.Assinatura()));
 
-            // Enviar email à empresa
             if (!string.IsNullOrEmpty(estagio.Empresa?.EmailTutor))
                 await _emailService.EnviarAsync(estagio.Empresa.EmailTutor,
                     "SGEEP — Novo Estágio Ativo",
@@ -371,18 +393,17 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Cancelar(int id)
         {
-            var estagio = await _context.Estagios
-                .Include(e => e.RegistoHoras)
-                .FirstOrDefaultAsync(e => e.Id == id);
-
+            var estagio = await _context.Estagios.FindAsync(id);
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, _) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
-            if (estagio.Estado == EstadoEstagio.Concluido)
+            if (estagio.Estado == EstadoEstagio.Concluido || estagio.Estado == EstadoEstagio.Cancelado)
             {
-                TempData["Erro"] = "Não é possível cancelar um estágio já concluído.";
+                TempData["Erro"] = estagio.Estado == EstadoEstagio.Concluido
+                    ? "Não é possível cancelar um estágio já concluído."
+                    : "Este estágio já se encontra cancelado.";
                 return RedirectToAction(nameof(Index));
             }
 
@@ -399,19 +420,27 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Concluir(int id)
         {
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Empresa)
                 .FirstOrDefaultAsync(e => e.Id == id);
 
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, _) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
             if (estagio.Estado != EstadoEstagio.Ativo)
             {
                 TempData["Erro"] = "Apenas estágios ativos podem ser concluídos.";
                 return RedirectToAction(nameof(Index));
+            }
+
+            var erroPrerequisito = await ValidarPrerequisitosConclusaoAsync(estagio);
+            if (erroPrerequisito != null)
+            {
+                TempData["Erro"] = erroPrerequisito;
+                return RedirectToAction(nameof(Details), new { id });
             }
 
             var vm = new AvaliacaoViewModel
@@ -436,8 +465,8 @@ namespace SGEEP.Web.Controllers
 
             if (estagio == null) return NotFound();
 
-            if (!await ProfessorDCTemAcesso(estagio.AlunoId))
-                return Forbid();
+            var (temAcesso, _) = await VerificarAcessoMutacaoAsync(estagio.AlunoId);
+            if (!temAcesso) return Forbid();
 
             if (estagio.Estado != EstadoEstagio.Ativo)
             {
@@ -445,32 +474,10 @@ namespace SGEEP.Web.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            // Verificar se a data de fim do estágio já passou
-            if (estagio.DataFim.Date > DateTime.Today)
+            var erroPrerequisito = await ValidarPrerequisitosConclusaoAsync(estagio);
+            if (erroPrerequisito != null)
             {
-                TempData["Erro"] = $"Não é possível concluir o estágio antes da data de fim ({estagio.DataFim:dd/MM/yyyy}).";
-                return RedirectToAction(nameof(Details), new { id });
-            }
-
-            // Verificar horas mínimas validadas
-            var horasValidadas = await _context.RegistoHoras
-                .Where(r => r.EstagioId == id && r.Estado == EstadoHoras.Validado)
-                .ToListAsync();
-            var totalHorasValidadas = horasValidadas.Sum(r => r.TotalHoras);
-
-            if (totalHorasValidadas < estagio.TotalHorasPrevistas)
-            {
-                TempData["Erro"] = $"O aluno tem apenas {totalHorasValidadas:F1}h validadas de {estagio.TotalHorasPrevistas}h previstas. Não é possível concluir o estágio sem atingir o mínimo de horas.";
-                return RedirectToAction(nameof(Details), new { id });
-            }
-
-            // Verificar que existe pelo menos um relatório aprovado
-            var temRelatorioAprovado = await _context.Relatorios
-                .AnyAsync(r => r.EstagioId == id && r.Estado == EstadoRelatorio.Aprovado);
-
-            if (!temRelatorioAprovado)
-            {
-                TempData["Erro"] = "Não é possível concluir o estágio sem pelo menos um relatório aprovado.";
+                TempData["Erro"] = erroPrerequisito;
                 return RedirectToAction(nameof(Details), new { id });
             }
 
@@ -482,7 +489,6 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Criar avaliação
             var avaliacao = new Avaliacao
             {
                 EstagioId = estagio.Id,
@@ -498,19 +504,17 @@ namespace SGEEP.Web.Controllers
             estagio.Estado = EstadoEstagio.Concluido;
             await _context.SaveChangesAsync();
 
-            // Notificar aluno
             if (!string.IsNullOrEmpty(estagio.Aluno?.ApplicationUserId))
                 await _notificacaoService.CriarAsync(estagio.Aluno.ApplicationUserId,
                     "Estágio Concluído", $"O seu estágio foi concluído com nota final de {vm.NotaFinal:F1}.");
 
-            // Enviar email ao aluno
             if (!string.IsNullOrEmpty(estagio.Aluno?.Email))
                 await _emailService.EnviarAsync(estagio.Aluno.Email,
                     "SGEEP — Estágio Concluído",
                     EmailTemplates.Envolver(
                         EmailTemplates.Saudacao(estagio.Aluno.Nome) +
                         $"<p>O seu estágio na empresa <strong>{EmailTemplates.Texto(estagio.Empresa?.Nome)}</strong> foi {EmailTemplates.BadgeEstado("concluído", "sucesso")}.</p>" +
-                        EmailTemplates.TabelaInfo("Nota Final", $"{vm.NotaFinal:F1}", "#1e40af", "24px") +
+                        EmailTemplates.TabelaInfo("Nota Final", $"{vm.NotaFinal:F1}", "#111111", "24px") +
                         EmailTemplates.Assinatura()));
 
             await _auditoria.RegistarAsync("Concluir", "Estagio", estagio.Id, $"Estágio #{estagio.Id} concluído com nota final {vm.NotaFinal:F1}");
@@ -519,41 +523,83 @@ namespace SGEEP.Web.Controllers
             return RedirectToAction(nameof(Details), new { id = estagio.Id });
         }
 
-        // Acesso a mutações (Edit/Ativar/Cancelar/Concluir): apenas DC do mesmo curso
-        private async Task<bool> ProfessorDCTemAcesso(int estagioAlunoId)
+        private async Task<string?> ValidarPrerequisitosConclusaoAsync(Estagio estagio)
         {
-            if (!User.IsInRole("Professor")) return true;
-            var userEmail = User.Identity!.Name;
-            var professor = await _context.Professores
-                .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
-            if (professor == null || !professor.DiretorCurso) return false;
-            var aluno = await _context.Alunos.FindAsync(estagioAlunoId);
-            return aluno?.CursoId == professor.CursoId;
+            if (await _context.Avaliacoes.AnyAsync(a => a.EstagioId == estagio.Id))
+                return "Este estágio já tem uma avaliação registada.";
+
+            if (estagio.DataFim.Date > DateTime.Today)
+                return $"Não é possível concluir o estágio antes da data de fim ({estagio.DataFim:dd/MM/yyyy}).";
+
+            var horasValidadas = await _context.RegistoHoras
+                .AsNoTracking()
+                .Where(r => r.EstagioId == estagio.Id && r.Estado == EstadoHoras.Validado)
+                .ToListAsync();
+            var totalHorasValidadas = horasValidadas.Sum(r => r.TotalHoras);
+
+            if (totalHorasValidadas < estagio.TotalHorasPrevistas)
+                return $"O aluno tem apenas {totalHorasValidadas:F1}h validadas de {estagio.TotalHorasPrevistas}h previstas. Não é possível concluir o estágio sem atingir o mínimo de horas.";
+
+            var temRelatorioAprovado = await _context.Relatorios
+                .AnyAsync(r => r.EstagioId == estagio.Id && r.Estado == EstadoRelatorio.Aprovado);
+
+            if (!temRelatorioAprovado)
+                return "Não é possível concluir o estágio sem pelo menos um relatório aprovado.";
+
+            return null;
         }
 
-        private async Task<Professor?> ObterProfessorDC()
+        // Acesso a mutações (Edit/Ativar/Cancelar/Concluir): Admin ou DC ativo do mesmo curso
+        private async Task<(bool TemAcesso, Professor? Professor)> VerificarAcessoMutacaoAsync(int estagioAlunoId)
         {
-            if (!User.IsInRole("Professor")) return null;
-            var userEmail = User.Identity!.Name;
+            if (!EhApenasProfessor()) return (true, null);
+
+            var professor = await ObterProfessorAtualAsync();
+            if (professor == null || !professor.DiretorCurso) return (false, null);
+
+            var cursoAluno = await _context.Alunos
+                .AsNoTracking()
+                .Where(a => a.Id == estagioAlunoId)
+                .Select(a => (int?)a.CursoId)
+                .FirstOrDefaultAsync();
+
+            return (cursoAluno == professor.CursoId, professor);
+        }
+
+        private async Task<Professor?> ObterProfessorAtualAsync()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(userId)) return null;
+
             return await _context.Professores
-                .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo && p.DiretorCurso);
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ApplicationUserId == userId && p.Ativo);
         }
 
-        private async Task PopularDropdowns(EstagioViewModel vm)
+        private async Task<Professor?> ObterProfessorDCAsync()
         {
-            // Se for professor, só mostra os alunos do seu curso
+            var professor = await ObterProfessorAtualAsync();
+            return professor is { DiretorCurso: true } ? professor : null;
+        }
+
+        private async Task PopularDropdowns(EstagioViewModel vm, Professor? professorAtual)
+        {
             IQueryable<Aluno> alunosQuery = _context.Alunos
+                .AsNoTracking()
                 .Include(a => a.Curso)
                 .Where(a => a.Ativo);
 
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var userEmail = User.Identity!.Name;
-                var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.Email == userEmail);
-
-                if (professor != null)
-                    alunosQuery = alunosQuery.Where(a => a.CursoId == professor.CursoId);
+                // Fail-closed: nunca expor alunos de outros cursos se o professor não existir
+                if (professorAtual == null)
+                {
+                    vm.Alunos = Array.Empty<SelectListItem>();
+                    vm.Empresas = Array.Empty<SelectListItem>();
+                    vm.Professores = Array.Empty<SelectListItem>();
+                    return;
+                }
+                alunosQuery = alunosQuery.Where(a => a.CursoId == professorAtual.CursoId);
             }
 
             vm.Alunos = await alunosQuery
@@ -566,6 +612,7 @@ namespace SGEEP.Web.Controllers
                 .ToListAsync();
 
             vm.Empresas = await _context.Empresas
+                .AsNoTracking()
                 .Where(e => e.Ativa)
                 .OrderBy(e => e.Nome)
                 .Select(e => new SelectListItem
@@ -576,6 +623,7 @@ namespace SGEEP.Web.Controllers
                 .ToListAsync();
 
             vm.Professores = await _context.Professores
+                .AsNoTracking()
                 .Where(p => p.Ativo)
                 .Include(p => p.Curso)
                 .OrderBy(p => p.Nome)

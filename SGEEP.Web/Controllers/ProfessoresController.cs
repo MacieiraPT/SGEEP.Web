@@ -1,11 +1,12 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
+using SGEEP.Core.Enums;
 using SGEEP.Infrastructure.Data;
-using System.Security.Claims;
 using SGEEP.Web.Helpers;
 using SGEEP.Web.Models;
 using SGEEP.Web.Models.ViewModels;
@@ -20,30 +21,29 @@ namespace SGEEP.Web.Controllers
         private readonly UserManager<IdentityUser> _userManager;
         private readonly AuditoriaService _auditoria;
         private readonly IEmailService _emailService;
+        private readonly ContaIdentityService _contaIdentity;
 
         public ProfessoresController(
             ApplicationDbContext context,
             UserManager<IdentityUser> userManager,
             AuditoriaService auditoria,
-            IEmailService emailService)
+            IEmailService emailService,
+            ContaIdentityService contaIdentity)
         {
             _context = context;
             _userManager = userManager;
             _auditoria = auditoria;
             _emailService = emailService;
+            _contaIdentity = contaIdentity;
         }
 
         // GET: Professores
         public async Task<IActionResult> Index(string? pesquisa, int? pagina)
         {
             var query = _context.Professores
+                .AsNoTracking()
                 .Include(p => p.Curso)
-                .AsQueryable();
-
-            if (!string.IsNullOrEmpty(pesquisa))
-                query = query.Where(p =>
-                    p.Nome.Contains(pesquisa) ||
-                    p.Email.Contains(pesquisa));
+                .FiltrarContem(_context, pesquisa, p => p.Nome, p => p.Email);
 
             ViewBag.Pesquisa = pesquisa;
             return View(await PaginatedList<Professor>.CreateAsync(
@@ -54,6 +54,7 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var professor = await _context.Professores
+                .AsNoTracking()
                 .Include(p => p.Curso)
                 .Include(p => p.Estagios)
                 .FirstOrDefaultAsync(p => p.Id == id);
@@ -78,6 +79,13 @@ namespace SGEEP.Web.Controllers
         {
             if (!ModelState.IsValid)
             {
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
+            if (!await _context.Cursos.AnyAsync(c => c.Id == vm.CursoId && c.Ativo))
+            {
+                ModelState.AddModelError("CursoId", "A área selecionada não está ativa.");
                 vm.Cursos = await GetCursosSelectList();
                 return View(vm);
             }
@@ -110,7 +118,6 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Criar conta Identity com password temporária aleatória
             var user = new IdentityUser
             {
                 UserName = vm.Email,
@@ -144,16 +151,25 @@ namespace SGEEP.Web.Controllers
             };
 
             _context.Professores.Add(professor);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                await _contaIdentity.ApagarSeguroAsync(user);
+                ModelState.AddModelError("", "Não foi possível criar o professor. Verifique se o NIF ou email já existem.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
 
             await _auditoria.RegistarAsync("Criar", "Professor", professor.Id, $"Professor '{professor.Nome}' criado com email {professor.Email}");
 
-            // Enviar email com credenciais de acesso
             await _emailService.EnviarAsync(vm.Email,
                 "SGEEP — Conta Criada",
                 EmailTemplates.Envolver(
                     EmailTemplates.Saudacao(vm.Nome) +
-                    $"<p>Foi criada uma conta no SGEEP para si.</p>" +
+                    "<p>Foi criada uma conta no SGEEP para si.</p>" +
                     EmailTemplates.TabelaCredenciais(vm.Email, passwordTemporaria) +
                     EmailTemplates.CaixaAviso("Deverá alterar a password no primeiro acesso.") +
                     EmailTemplates.Assinatura()));
@@ -210,9 +226,26 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            if (vm.DiretorCurso && await _context.Professores.AnyAsync(p => p.CursoId == vm.CursoId && p.DiretorCurso && p.Ativo && p.Id != id))
+            if (vm.DiretorCurso && vm.Ativo &&
+                await _context.Professores.AnyAsync(p => p.CursoId == vm.CursoId && p.DiretorCurso && p.Ativo && p.Id != id))
             {
                 ModelState.AddModelError("DiretorCurso", "Já existe um Diretor de Curso ativo para esta área.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
+            if (!vm.Ativo && professor.Ativo &&
+                await _context.Estagios.AnyAsync(e => e.ProfessorId == id && e.Estado == EstadoEstagio.Ativo))
+            {
+                ModelState.AddModelError("Ativo", "Não é possível desativar o professor enquanto tiver estágios ativos.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
+            var sync = await _contaIdentity.SincronizarAsync(professor.ApplicationUserId, vm.Email, vm.Ativo);
+            if (!sync.Sucesso)
+            {
+                ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
                 vm.Cursos = await GetCursosSelectList();
                 return View(vm);
             }
@@ -227,6 +260,8 @@ namespace SGEEP.Web.Controllers
 
             await _context.SaveChangesAsync();
 
+            await _auditoria.RegistarAsync("Editar", "Professor", professor.Id, $"Professor '{professor.Nome}' editado");
+
             TempData["Sucesso"] = $"Professor {professor.Nome} atualizado com sucesso!";
             return RedirectToAction(nameof(Index));
         }
@@ -236,14 +271,11 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
-            var professor = await _context.Professores
-                .Include(p => p.Estagios)
-                .FirstOrDefaultAsync(p => p.Id == id);
-
+            var professor = await _context.Professores.FindAsync(id);
             if (professor == null) return NotFound();
 
-            var temEstagiosAtivos = professor.Estagios
-                .Any(e => e.Estado == SGEEP.Core.Enums.EstadoEstagio.Ativo);
+            var temEstagiosAtivos = await _context.Estagios
+                .AnyAsync(e => e.ProfessorId == id && e.Estado == EstadoEstagio.Ativo);
 
             if (temEstagiosAtivos)
             {
@@ -251,17 +283,7 @@ namespace SGEEP.Web.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            // Bloquear conta Identity
-            if (professor.ApplicationUserId != null)
-            {
-                var user = await _userManager.FindByIdAsync(professor.ApplicationUserId);
-                if (user != null)
-                {
-                    user.LockoutEnabled = true;
-                    user.LockoutEnd = DateTimeOffset.MaxValue;
-                    await _userManager.UpdateAsync(user);
-                }
-            }
+            await _contaIdentity.BloquearContaAsync(professor.ApplicationUserId);
 
             professor.Ativo = false;
             await _context.SaveChangesAsync();
@@ -275,6 +297,7 @@ namespace SGEEP.Web.Controllers
         private async Task<IEnumerable<SelectListItem>> GetCursosSelectList()
         {
             return await _context.Cursos
+                .AsNoTracking()
                 .Where(c => c.Ativo)
                 .OrderBy(c => c.Nome)
                 .Select(c => new SelectListItem

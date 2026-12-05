@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,6 +15,7 @@ namespace SGEEP.Web.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly UserManager<IdentityUser> _userManager;
+        private readonly NotificacaoService _notificacaoService;
         private readonly AuditoriaService _auditoria;
         private readonly IEmailService _emailService;
         private readonly IFicheiroStorageService _storage;
@@ -24,6 +25,7 @@ namespace SGEEP.Web.Controllers
         public RelatoriosController(
             ApplicationDbContext context,
             UserManager<IdentityUser> userManager,
+            NotificacaoService notificacaoService,
             AuditoriaService auditoria,
             IEmailService emailService,
             IFicheiroStorageService storage,
@@ -32,6 +34,7 @@ namespace SGEEP.Web.Controllers
         {
             _context = context;
             _userManager = userManager;
+            _notificacaoService = notificacaoService;
             _auditoria = auditoria;
             _emailService = emailService;
             _storage = storage;
@@ -39,11 +42,13 @@ namespace SGEEP.Web.Controllers
             _env = env;
         }
 
-        // GET: Relatorios/Index/5 (por estágio)
+        // GET: Relatorios?estagioId=5
         public async Task<IActionResult> Index(int estagioId)
         {
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
+                .Include(e => e.Empresa)
                 .Include(e => e.Professor)
                 .FirstOrDefaultAsync(e => e.Id == estagioId);
 
@@ -51,6 +56,7 @@ namespace SGEEP.Web.Controllers
             if (!await TemAcesso(estagio)) return Forbid();
 
             var relatorios = await _context.Relatorios
+                .AsNoTracking()
                 .Where(r => r.EstagioId == estagioId)
                 .OrderByDescending(r => r.DataSubmissao)
                 .ToListAsync();
@@ -59,11 +65,12 @@ namespace SGEEP.Web.Controllers
             return View(relatorios);
         }
 
-        // GET: Relatorios/Create/5
+        // GET: Relatorios/Create?estagioId=5
         [Authorize(Roles = "Aluno")]
         public async Task<IActionResult> Create(int estagioId)
         {
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .FirstOrDefaultAsync(e => e.Id == estagioId);
 
@@ -83,12 +90,11 @@ namespace SGEEP.Web.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Aluno")]
-        [RequestSizeLimit(52_428_800)]
+        [RequestSizeLimit(11_534_336)] // 10 MB ficheiro + overhead multipart
         public async Task<IActionResult> Create(RelatorioViewModel vm)
         {
             if (!ModelState.IsValid) return View(vm);
 
-            // Verificar propriedade e estado do estágio
             var estagio = await _context.Estagios.FindAsync(vm.EstagioId);
             if (estagio == null) return NotFound();
             if (!await TemAcesso(estagio)) return Forbid();
@@ -101,27 +107,29 @@ namespace SGEEP.Web.Controllers
 
             string? ficheiroPath = null;
 
-            if (vm.Ficheiro != null && vm.Ficheiro.Length > 0)
+            if (vm.Ficheiro != null)
             {
-                // Validar tipo de ficheiro
-                var extensoesPermitidas = new[] { ".pdf", ".docx", ".doc" };
-                var extensao = Path.GetExtension(vm.Ficheiro.FileName).ToLower();
-
-                if (!extensoesPermitidas.Contains(extensao))
+                if (vm.Ficheiro.Length == 0)
                 {
-                    ModelState.AddModelError("Ficheiro", "Apenas são permitidos ficheiros PDF ou DOCX.");
+                    ModelState.AddModelError("Ficheiro", "O ficheiro selecionado está vazio.");
                     return View(vm);
                 }
 
-                // Validar tamanho (máx 10MB)
+                var extensoesPermitidas = new[] { ".pdf", ".docx", ".doc" };
+                var extensao = Path.GetExtension(vm.Ficheiro.FileName).ToLowerInvariant();
+
+                if (!extensoesPermitidas.Contains(extensao))
+                {
+                    ModelState.AddModelError("Ficheiro", "Apenas são permitidos ficheiros PDF, DOCX ou DOC.");
+                    return View(vm);
+                }
+
                 if (vm.Ficheiro.Length > 10 * 1024 * 1024)
                 {
                     ModelState.AddModelError("Ficheiro", "O ficheiro não pode exceder 10MB.");
                     return View(vm);
                 }
 
-                // Validar magic bytes do ficheiro (lê pelo menos 4 bytes;
-                // ReadAsync pode devolver leituras parciais).
                 using (var checkStream = vm.Ficheiro.OpenReadStream())
                 {
                     var headerBytes = await Helpers.ValidadorFicheiro.LerCabecalhoAsync(checkStream, 4);
@@ -133,10 +141,8 @@ namespace SGEEP.Web.Controllers
                     }
                 }
 
-                // Guardar ficheiro no Supabase Storage
                 var nomeUnico = $"{Guid.NewGuid()}{extensao}";
-                var contentType = extensao == ".pdf" ? "application/pdf"
-                    : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                var contentType = ObterContentType(extensao);
 
                 try
                 {
@@ -146,9 +152,6 @@ namespace SGEEP.Web.Controllers
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Falha ao enviar ficheiro de relatório para storage (Estágio #{EstagioId})", vm.EstagioId);
-                    // Em Development mostra-se o erro real ao programador. Em
-                    // produção fica uma mensagem genérica para não vazar detalhes
-                    // de infraestrutura.
                     var mensagem = _env.IsDevelopment()
                         ? $"Erro ao enviar o ficheiro: {ex.GetType().Name}: {ex.Message}"
                         : "Erro ao enviar o ficheiro. Tente novamente.";
@@ -178,7 +181,6 @@ namespace SGEEP.Web.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Falha ao guardar relatório (Estágio #{EstagioId})", vm.EstagioId);
-                // Rollback: apagar ficheiro órfão do Supabase se o SaveChanges falhar
                 if (ficheiroPath != null)
                 {
                     try { await _storage.ApagarAsync(ficheiroPath); }
@@ -202,12 +204,24 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Avaliar(int id)
         {
             var relatorio = await _context.Relatorios
+                .AsNoTracking()
                 .Include(r => r.Estagio).ThenInclude(e => e.Aluno)
                 .FirstOrDefaultAsync(r => r.Id == id);
 
             if (relatorio == null) return NotFound();
-
             if (!await TemAcesso(relatorio.Estagio)) return Forbid();
+
+            if (relatorio.Estagio.Estado != EstadoEstagio.Ativo)
+            {
+                TempData["Erro"] = "Só é possível avaliar relatórios de estágios ativos.";
+                return RedirectToAction(nameof(Index), new { estagioId = relatorio.EstagioId });
+            }
+
+            if (relatorio.Estado != EstadoRelatorio.Submetido && relatorio.Estado != EstadoRelatorio.EmRevisao)
+            {
+                TempData["Erro"] = "Este relatório já foi avaliado.";
+                return RedirectToAction(nameof(Index), new { estagioId = relatorio.EstagioId });
+            }
 
             return View(new RelatorioViewModel
             {
@@ -225,46 +239,74 @@ namespace SGEEP.Web.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Administrador,Professor")]
-        public async Task<IActionResult> Avaliar(RelatorioViewModel vm, string acao)
+        public async Task<IActionResult> Avaliar(RelatorioViewModel vm, string? acao)
         {
             var relatorio = await _context.Relatorios
-                .Include(r => r.Estagio)
+                .Include(r => r.Estagio).ThenInclude(e => e.Aluno)
                 .FirstOrDefaultAsync(r => r.Id == vm.Id);
             if (relatorio == null) return NotFound();
 
             if (!await TemAcesso(relatorio.Estagio)) return Forbid();
 
+            if (relatorio.Estagio.Estado != EstadoEstagio.Ativo)
+            {
+                TempData["Erro"] = "Só é possível avaliar relatórios de estágios ativos.";
+                return RedirectToAction(nameof(Index), new { estagioId = relatorio.EstagioId });
+            }
+
+            if (relatorio.Estado != EstadoRelatorio.Submetido && relatorio.Estado != EstadoRelatorio.EmRevisao)
+            {
+                TempData["Erro"] = "Este relatório já foi avaliado.";
+                return RedirectToAction(nameof(Index), new { estagioId = relatorio.EstagioId });
+            }
+
+            if (acao != "aprovar" && acao != "rejeitar")
+                return BadRequest("Ação de avaliação inválida.");
+
+            // O formulário de avaliação não submete Titulo/Descricao; validamos apenas ComentarioProfessor.
+            ModelState.Remove(nameof(vm.Titulo));
+            if (!ModelState.IsValid)
+            {
+                vm.EstagioId = relatorio.EstagioId;
+                vm.Titulo = relatorio.Titulo;
+                vm.Descricao = relatorio.Descricao;
+                vm.FicheiroPath = relatorio.FicheiroPath;
+                vm.Estado = relatorio.Estado;
+                return View(vm);
+            }
+
+            var aprovado = acao == "aprovar";
             relatorio.ComentarioProfessor = vm.ComentarioProfessor;
             relatorio.DataAvaliacao = DateTime.UtcNow;
-            relatorio.Estado = acao == "aprovar"
-                ? EstadoRelatorio.Aprovado
-                : EstadoRelatorio.Rejeitado;
+            relatorio.Estado = aprovado ? EstadoRelatorio.Aprovado : EstadoRelatorio.Rejeitado;
 
             await _context.SaveChangesAsync();
 
-            var acaoAudit = acao == "aprovar" ? "Aprovar" : "Rejeitar";
-            await _auditoria.RegistarAsync(acaoAudit, "Relatorio", relatorio.Id, $"Relatório '{relatorio.Titulo}' {acaoAudit.ToLower()}do (Estágio #{relatorio.EstagioId})");
+            var acaoAudit = aprovado ? "Aprovar" : "Rejeitar";
+            var estadoTexto = aprovado ? "aprovado" : "rejeitado";
+            await _auditoria.RegistarAsync(acaoAudit, "Relatorio", relatorio.Id,
+                $"Relatório '{relatorio.Titulo}' {estadoTexto} (Estágio #{relatorio.EstagioId})");
 
-            // Enviar email ao aluno sobre o resultado da avaliação do relatório
-            var estagioCom = await _context.Estagios
-                .Include(e => e.Aluno)
-                .FirstOrDefaultAsync(e => e.Id == relatorio.EstagioId);
+            var aluno = relatorio.Estagio.Aluno;
+            if (!string.IsNullOrEmpty(aluno?.ApplicationUserId))
+                await _notificacaoService.CriarAsync(aluno.ApplicationUserId,
+                    $"Relatório {(aprovado ? "Aprovado" : "Rejeitado")}",
+                    $"O seu relatório '{relatorio.Titulo}' foi {estadoTexto}.");
 
-            if (estagioCom?.Aluno != null && !string.IsNullOrEmpty(estagioCom.Aluno.Email))
+            if (!string.IsNullOrEmpty(aluno?.Email))
             {
-                var estadoTexto = acao == "aprovar" ? "aprovado" : "rejeitado";
-                var tipoEstado = acao == "aprovar" ? "sucesso" : "erro";
-                await _emailService.EnviarAsync(estagioCom.Aluno.Email,
-                    $"SGEEP — Relatório {char.ToUpper(estadoTexto[0])}{estadoTexto[1..]}",
+                var tipoEstado = aprovado ? "sucesso" : "erro";
+                await _emailService.EnviarAsync(aluno.Email,
+                    $"SGEEP — Relatório {(aprovado ? "Aprovado" : "Rejeitado")}",
                     EmailTemplates.Envolver(
-                        EmailTemplates.Saudacao(estagioCom.Aluno.Nome) +
+                        EmailTemplates.Saudacao(aluno.Nome) +
                         $"<p>O seu relatório <strong>{EmailTemplates.Texto(relatorio.Titulo)}</strong> foi {EmailTemplates.BadgeEstado(estadoTexto, tipoEstado)}.</p>" +
                         (string.IsNullOrEmpty(vm.ComentarioProfessor) ? "" :
                             EmailTemplates.CaixaComentario("Comentário do Professor", vm.ComentarioProfessor)) +
                         EmailTemplates.Assinatura()));
             }
 
-            TempData["Sucesso"] = acao == "aprovar"
+            TempData["Sucesso"] = aprovado
                 ? "Relatório aprovado com sucesso!"
                 : "Relatório rejeitado.";
 
@@ -272,15 +314,10 @@ namespace SGEEP.Web.Controllers
         }
 
         // GET: Relatorios/Download/5
-        //
-        // Em vez de fazer proxy ao ficheiro através do servidor, validamos a
-        // autorização e redirecionamos o browser para um signed URL de vida
-        // curta. O Supabase Storage serve o ficheiro diretamente, com o nome
-        // sugerido no Content-Disposition. Vantagens: zero memória/bandwidth no
-        // servidor, autorização continua server-side, URL expira em segundos.
         public async Task<IActionResult> Download(int id, CancellationToken ct)
         {
             var relatorio = await _context.Relatorios
+                .AsNoTracking()
                 .Include(r => r.Estagio)
                 .FirstOrDefaultAsync(r => r.Id == id, ct);
 
@@ -292,40 +329,64 @@ namespace SGEEP.Web.Controllers
             var extensao = Path.GetExtension(relatorio.FicheiroPath).ToLowerInvariant();
             var nomeDownload = SanitizarNomeFicheiro(relatorio.Titulo, extensao);
 
-            var urlAssinado = await _storage.GerarUrlDownloadAsync(
-                relatorio.FicheiroPath, nomeDownload, ct);
-
-            return Redirect(urlAssinado);
+            try
+            {
+                var urlAssinado = await _storage.GerarUrlDownloadAsync(
+                    relatorio.FicheiroPath, nomeDownload, ct);
+                return Redirect(urlAssinado);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Falha ao gerar link de download para relatório #{RelatorioId}", id);
+                TempData["Erro"] = "Não foi possível gerar o link de download. Tente novamente.";
+                return RedirectToAction(nameof(Index), new { estagioId = relatorio.EstagioId });
+            }
         }
 
-        // Remove caracteres não permitidos em nomes de ficheiro (do utilizador
-        // chega texto livre via `Titulo`). Mantemos letras/dígitos/espaços/-_.
+        internal static string ObterContentType(string extensao) => extensao.ToLowerInvariant() switch
+        {
+            ".pdf" => "application/pdf",
+            ".doc" => "application/msword",
+            ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            _ => "application/octet-stream"
+        };
+
         private static string SanitizarNomeFicheiro(string titulo, string extensao)
         {
             var limpo = new string(titulo.Where(c =>
-                char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_' || c == '.').ToArray()).Trim();
+                char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_' || c == '.').ToArray()).Trim().Trim('.');
             if (string.IsNullOrEmpty(limpo)) limpo = "relatorio";
-            if (limpo.Length > 80) limpo = limpo.Substring(0, 80);
+            if (limpo.Length > 80) limpo = limpo[..80];
             return limpo + extensao;
         }
 
         private async Task<bool> TemAcesso(Estagio estagio)
         {
-            var user = await _userManager.GetUserAsync(User);
-            if (user == null) return false;
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return false;
             if (User.IsInRole("Administrador")) return true;
 
             if (User.IsInRole("Professor"))
             {
                 var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.ApplicationUserId == user.Id);
-                return professor?.Id == estagio.ProfessorId;
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.ApplicationUserId == userId && p.Ativo);
+                if (professor == null) return false;
+                if (professor.Id == estagio.ProfessorId) return true;
+                if (professor.DiretorCurso)
+                {
+                    var cursoAluno = estagio.Aluno?.CursoId
+                        ?? await _context.Alunos.Where(a => a.Id == estagio.AlunoId).Select(a => (int?)a.CursoId).FirstOrDefaultAsync();
+                    return cursoAluno == professor.CursoId;
+                }
+                return false;
             }
 
             if (User.IsInRole("Aluno"))
             {
                 var aluno = await _context.Alunos
-                    .FirstOrDefaultAsync(a => a.ApplicationUserId == user.Id);
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(a => a.ApplicationUserId == userId && a.Ativo);
                 return aluno?.Id == estagio.AlunoId;
             }
 

@@ -7,14 +7,6 @@
 <div class="container-fluid py-4">
     <h2 class="mb-4"><i class="bi bi-briefcase"></i> Meus Estágios</h2>
 
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
     <div class="card shadow">
         <div class="card-body p-0">
             @if (Model.Any())

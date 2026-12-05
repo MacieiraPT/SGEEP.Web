@@ -1,12 +1,11 @@
+using System.Security.Claims;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
-using QuestPDF.Infrastructure;
 using SGEEP.Core.Entities;
-using SGEEP.Core.Enums;
 using SGEEP.Infrastructure.Data;
 
 namespace SGEEP.Web.Controllers
@@ -16,48 +15,68 @@ namespace SGEEP.Web.Controllers
     {
         private readonly ApplicationDbContext _context;
 
+        // Paleta alinhada com DESIGN.md (monocromática Cal.com)
+        private static readonly XLColor ExcelHeaderBg = XLColor.FromHtml("#F5F5F5");
+        private static readonly XLColor ExcelHeaderText = XLColor.FromHtml("#111111");
+        private static readonly XLColor ExcelBorder = XLColor.FromHtml("#E5E7EB");
+
         public ExportController(ApplicationDbContext context)
         {
             _context = context;
         }
 
-        private async Task<int?> ObterProfessorId()
+        private bool EhApenasProfessor() =>
+            User.IsInRole("Professor") && !User.IsInRole("Administrador");
+
+        private async Task<Professor?> ObterProfessorAtivoAsync()
         {
-            if (!User.IsInRole("Professor")) return null;
-            var userEmail = User.Identity!.Name;
-            var professor = await _context.Professores
-                .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
-            return professor?.Id;
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(userId)) return null;
+
+            return await _context.Professores
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ApplicationUserId == userId && p.Ativo);
+        }
+
+        private static void EstilizarCabecalhoExcel(IXLWorksheet ws, string[] headers)
+        {
+            for (int i = 0; i < headers.Length; i++)
+            {
+                var cell = ws.Cell(1, i + 1);
+                cell.Value = headers[i];
+                cell.Style.Font.Bold = true;
+                cell.Style.Font.FontColor = ExcelHeaderText;
+                cell.Style.Fill.BackgroundColor = ExcelHeaderBg;
+                cell.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+                cell.Style.Border.BottomBorderColor = ExcelBorder;
+            }
         }
 
         // GET: Export/EstagiosExcel
         public async Task<IActionResult> EstagiosExcel()
         {
             var query = _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno).ThenInclude(a => a.Curso)
                 .Include(e => e.Empresa)
                 .Include(e => e.Professor)
                 .AsQueryable();
 
-            var professorId = await ObterProfessorId();
-            if (professorId.HasValue)
-                query = query.Where(e => e.ProfessorId == professorId.Value);
+            if (EhApenasProfessor())
+            {
+                var professor = await ObterProfessorAtivoAsync();
+                if (professor == null) return Forbid();
+                query = query.Where(e => e.ProfessorId == professor.Id);
+            }
 
             var estagios = await query.OrderByDescending(e => e.DataInicio).ToListAsync();
 
             using var workbook = new XLWorkbook();
             var ws = workbook.Worksheets.Add("Estágios");
 
-            // Header
             var headers = new[] { "ID", "Aluno", "Curso", "Empresa", "Professor", "Início", "Fim", "Horas Previstas", "Estado" };
-            for (int i = 0; i < headers.Length; i++)
-            {
-                ws.Cell(1, i + 1).Value = headers[i];
-                ws.Cell(1, i + 1).Style.Font.Bold = true;
-                ws.Cell(1, i + 1).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
-            }
+            EstilizarCabecalhoExcel(ws, headers);
 
-            // Data
             int row = 2;
             foreach (var e in estagios)
             {
@@ -86,14 +105,18 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> EstagiosPdf()
         {
             var query = _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno).ThenInclude(a => a.Curso)
                 .Include(e => e.Empresa)
                 .Include(e => e.Professor)
                 .AsQueryable();
 
-            var professorId = await ObterProfessorId();
-            if (professorId.HasValue)
-                query = query.Where(e => e.ProfessorId == professorId.Value);
+            if (EhApenasProfessor())
+            {
+                var professor = await ObterProfessorAtivoAsync();
+                if (professor == null) return Forbid();
+                query = query.Where(e => e.ProfessorId == professor.Id);
+            }
 
             var estagios = await query.OrderByDescending(e => e.DataInicio).ToListAsync();
 
@@ -103,49 +126,49 @@ namespace SGEEP.Web.Controllers
                 {
                     page.Size(PageSizes.A4.Landscape());
                     page.Margin(30);
-                    page.DefaultTextStyle(x => x.FontSize(9));
+                    page.DefaultTextStyle(x => x.FontSize(9).FontColor("#374151"));
 
-                    page.Header().Text("SGEEP — Lista de Estágios")
-                        .SemiBold().FontSize(16).FontColor(Colors.Blue.Darken2);
+                    page.Header().BorderBottom(1).BorderColor("#E5E7EB").PaddingBottom(8)
+                        .Text("SGEEP — Lista de Estágios")
+                        .SemiBold().FontSize(16).FontColor("#111111");
 
                     page.Content().PaddingVertical(10).Table(table =>
                     {
                         table.ColumnsDefinition(columns =>
                         {
-                            columns.RelativeColumn(2);  // Aluno
+                            columns.RelativeColumn(2);    // Aluno
                             columns.RelativeColumn(1.5f); // Curso
-                            columns.RelativeColumn(2);  // Empresa
+                            columns.RelativeColumn(2);    // Empresa
                             columns.RelativeColumn(1.5f); // Professor
-                            columns.RelativeColumn(1);  // Início
-                            columns.RelativeColumn(1);  // Fim
+                            columns.RelativeColumn(1);    // Início
+                            columns.RelativeColumn(1);    // Fim
                             columns.RelativeColumn(0.8f); // Estado
                         });
 
-                        // Header
                         table.Header(header =>
                         {
                             foreach (var h in new[] { "Aluno", "Curso", "Empresa", "Professor", "Início", "Fim", "Estado" })
                             {
-                                header.Cell().Background(Colors.Blue.Lighten4).Padding(5)
-                                    .Text(h).SemiBold().FontSize(9);
+                                header.Cell().Background("#F5F5F5").BorderBottom(1).BorderColor("#E5E7EB").Padding(5)
+                                    .Text(h).SemiBold().FontSize(9).FontColor("#111111");
                             }
                         });
 
-                        // Rows
                         foreach (var e in estagios)
                         {
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.Aluno?.Nome ?? "");
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.Aluno?.Curso?.Nome ?? "");
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.Empresa?.Nome ?? "");
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.Professor?.Nome ?? "");
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.DataInicio.ToString("dd/MM/yyyy"));
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.DataFim.ToString("dd/MM/yyyy"));
-                            table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(e.Estado.ToString());
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.Aluno?.Nome ?? "");
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.Aluno?.Curso?.Nome ?? "");
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.Empresa?.Nome ?? "");
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.Professor?.Nome ?? "");
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.DataInicio.ToString("dd/MM/yyyy"));
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.DataFim.ToString("dd/MM/yyyy"));
+                            table.Cell().BorderBottom(1).BorderColor("#E5E7EB").Padding(4).Text(e.Estado.ToString());
                         }
                     });
 
                     page.Footer().AlignCenter().Text(x =>
                     {
+                        x.DefaultTextStyle(s => s.FontSize(8).FontColor("#6B7280"));
                         x.Span("Gerado em ");
                         x.Span(DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
                         x.Span(" — Página ");
@@ -164,16 +187,15 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> AlunosExcel()
         {
             var query = _context.Alunos
+                .AsNoTracking()
                 .Include(a => a.Curso)
                 .AsQueryable();
 
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var userEmail = User.Identity!.Name;
-                var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
-                if (professor != null)
-                    query = query.Where(a => a.CursoId == professor.CursoId);
+                var professor = await ObterProfessorAtivoAsync();
+                if (professor == null) return Forbid();
+                query = query.Where(a => a.CursoId == professor.CursoId);
             }
 
             var alunos = await query.OrderBy(a => a.Nome).ToListAsync();
@@ -182,12 +204,7 @@ namespace SGEEP.Web.Controllers
             var ws = workbook.Worksheets.Add("Alunos");
 
             var headers = new[] { "ID", "Nome", "Email", "NIF", "Curso", "Turma", "Ativo" };
-            for (int i = 0; i < headers.Length; i++)
-            {
-                ws.Cell(1, i + 1).Value = headers[i];
-                ws.Cell(1, i + 1).Style.Font.Bold = true;
-                ws.Cell(1, i + 1).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
-            }
+            EstilizarCabecalhoExcel(ws, headers);
 
             int row = 2;
             foreach (var a in alunos)
@@ -214,7 +231,11 @@ namespace SGEEP.Web.Controllers
         // GET: Export/EmpresasExcel
         public async Task<IActionResult> EmpresasExcel()
         {
+            if (EhApenasProfessor() && await ObterProfessorAtivoAsync() == null)
+                return Forbid();
+
             var empresas = await _context.Empresas
+                .AsNoTracking()
                 .OrderBy(e => e.Nome)
                 .ToListAsync();
 
@@ -222,12 +243,7 @@ namespace SGEEP.Web.Controllers
             var ws = workbook.Worksheets.Add("Empresas");
 
             var headers = new[] { "ID", "Nome", "NIF", "Morada", "Cidade", "Setor", "Tutor", "Email Tutor", "Ativa" };
-            for (int i = 0; i < headers.Length; i++)
-            {
-                ws.Cell(1, i + 1).Value = headers[i];
-                ws.Cell(1, i + 1).Style.Font.Bold = true;
-                ws.Cell(1, i + 1).Style.Fill.BackgroundColor = XLColor.LightSteelBlue;
-            }
+            EstilizarCabecalhoExcel(ws, headers);
 
             int row = 2;
             foreach (var e in empresas)

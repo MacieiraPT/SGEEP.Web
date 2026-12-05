@@ -12,9 +12,15 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet" />
-    <link href="~/css/sgeep-theme.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+          rel="stylesheet"
+          integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+          crossorigin="anonymous" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css"
+          rel="stylesheet"
+          integrity="sha384-tViUnnbYAV00FLIhhi3v/dWt3Jxw4gZQcNoSCxCIFNJVCx7/D55/wXsrNIRANwdD"
+          crossorigin="anonymous" />
+    <link href="~/css/sgeep-theme.css" rel="stylesheet" asp-append-version="true" />
 
     @await RenderSectionAsync("Styles", required: false)
 </head>
@@ -60,7 +66,7 @@
 
                 @if (User.IsInRole("Administrador") || User.IsInRole("Professor"))
                 {
-                    <div class="nav-section">Gestão</div>
+                    <li class="nav-section" role="presentation">Gestão</li>
                     <li class="nav-item">
                         <a class="nav-link @(IsActive("Alunos") ? "active" : "")"
                            asp-controller="Alunos" asp-action="Index">
@@ -111,7 +117,7 @@
 
                 @if (User.IsInRole("Aluno"))
                 {
-                    <div class="nav-section">O Meu Estágio</div>
+                    <li class="nav-section" role="presentation">O Meu Estágio</li>
                     <li class="nav-item">
                         <a class="nav-link @(IsActive("Aluno", "MeuEstagio") ? "active" : "")"
                            asp-controller="Aluno" asp-action="MeuEstagio">
@@ -122,7 +128,7 @@
 
                 @if (User.IsInRole("Empresa"))
                 {
-                    <div class="nav-section">Portal Empresa</div>
+                    <li class="nav-section" role="presentation">Portal Empresa</li>
                     <li class="nav-item">
                         <a class="nav-link @(IsActive("EmpresaPortal", "MeusEstagios") ? "active" : "")"
                            asp-controller="EmpresaPortal" asp-action="MeusEstagios">
@@ -131,7 +137,7 @@
                     </li>
                 }
 
-                <div class="nav-section">Conta</div>
+                <li class="nav-section" role="presentation">Conta</li>
 
                 @if (User.IsInRole("Administrador"))
                 {
@@ -151,14 +157,14 @@
                 </li>
 
                 <li class="nav-item">
-                    <a class="nav-link" asp-area="Identity" asp-page="/Account/Manage/Index">
-                        <i class="bi bi-person-gear"></i> O Meu Perfil
+                    <a class="nav-link @(IsActive("Account", "ChangePassword") ? "active" : "")"
+                       asp-controller="Account" asp-action="ChangePassword">
+                        <i class="bi bi-key"></i> Alterar Password
                     </a>
                 </li>
 
                 <li class="nav-item">
                     <form asp-area="Identity" asp-page="/Account/Logout" method="post">
-                        @Html.AntiForgeryToken()
                         <button type="submit" class="nav-link border-0 bg-transparent w-100 text-start">
                             <i class="bi bi-box-arrow-left"></i> Terminar Sessão
                         </button>
@@ -168,8 +174,9 @@
         </nav>
 
         <div id="topbar">
-            <button class="btn btn-sm btn-outline-secondary d-md-none"
-                    onclick="document.getElementById('sidebar').classList.toggle('show')"
+            <button type="button"
+                    class="btn btn-sm btn-outline-secondary d-md-none"
+                    data-sg-toggle="sidebar"
                     aria-label="Abrir menu">
                 <i class="bi bi-list"></i>
             </button>
@@ -184,6 +191,28 @@
         </div>
 
         <main id="main-content">
+            @{
+                var msgSucesso = TempData["Sucesso"] as string;
+                var msgErro = TempData["Erro"] as string;
+            }
+            @if (!string.IsNullOrEmpty(msgSucesso))
+            {
+                <div class="container-fluid pt-3 pb-0">
+                    <div class="alert alert-success alert-dismissible fade show mb-0" role="alert">
+                        <i class="bi bi-check-circle me-1"></i> @msgSucesso
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+                    </div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(msgErro))
+            {
+                <div class="container-fluid pt-3 pb-0">
+                    <div class="alert alert-danger alert-dismissible fade show mb-0" role="alert">
+                        <i class="bi bi-exclamation-triangle me-1"></i> @msgErro
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+                    </div>
+                </div>
+            }
             @RenderBody()
         </main>
     }
@@ -194,7 +223,11 @@
         </main>
     }
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="~/lib/jquery/dist/jquery.min.js" asp-append-version="true"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+            integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+            crossorigin="anonymous"></script>
+    <script src="~/js/site.js" asp-append-version="true"></script>
 
     @await RenderSectionAsync("Scripts", required: false)
 </body>

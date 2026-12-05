@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -32,6 +32,7 @@ namespace SGEEP.Web.Controllers
             ViewBag.EstagiosPendentes = await _context.Estagios.CountAsync(e => e.Estado == EstadoEstagio.Pendente);
 
             ViewBag.UltimosEstagios = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Empresa)
                 .OrderByDescending(e => e.Id)
@@ -44,11 +45,15 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Professor")]
         public async Task<IActionResult> Professor()
         {
-            var user = await _userManager.GetUserAsync(User);
-            var professor = await _context.Professores
-                .FirstOrDefaultAsync(p => p.ApplicationUserId == user!.Id);
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return Forbid();
 
-            if (professor == null) return RedirectToAction("Index", "Home");
+            var professor = await _context.Professores
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ApplicationUserId == userId && p.Ativo);
+
+            // Não redirecionar para Home/Index — evita loop infinito de redirecionamentos
+            if (professor == null) return Forbid();
 
             ViewBag.Professor = professor;
             ViewBag.AlunosNoCurso = await _context.Alunos
@@ -56,13 +61,12 @@ namespace SGEEP.Web.Controllers
             ViewBag.EstagiosAtivos = await _context.Estagios
                 .CountAsync(e => e.ProfessorId == professor.Id && e.Estado == EstadoEstagio.Ativo);
             ViewBag.HorasPorValidar = await _context.RegistoHoras
-                .Include(r => r.Estagio)
                 .CountAsync(r => r.Estagio.ProfessorId == professor.Id && r.Estado == EstadoHoras.Pendente);
             ViewBag.RelatoriosPorAvaliar = await _context.Relatorios
-                .Include(r => r.Estagio)
                 .CountAsync(r => r.Estagio.ProfessorId == professor.Id && r.Estado == EstadoRelatorio.Submetido);
 
             ViewBag.UltimosEstagios = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Empresa)
                 .Where(e => e.ProfessorId == professor.Id)
@@ -76,17 +80,22 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Aluno")]
         public async Task<IActionResult> Aluno()
         {
-            var user = await _userManager.GetUserAsync(User);
-            var aluno = await _context.Alunos
-                .Include(a => a.Curso)
-                .FirstOrDefaultAsync(a => a.ApplicationUserId == user!.Id);
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return Forbid();
 
-            if (aluno == null) return RedirectToAction("Index", "Home");
+            var aluno = await _context.Alunos
+                .AsNoTracking()
+                .Include(a => a.Curso)
+                .FirstOrDefaultAsync(a => a.ApplicationUserId == userId && a.Ativo);
+
+            if (aluno == null) return Forbid();
 
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Empresa)
                 .Include(e => e.RegistoHoras)
                 .Include(e => e.Relatorios)
+                .AsSplitQuery()
                 .Where(e => e.AlunoId == aluno.Id)
                 .OrderByDescending(e => e.Id)
                 .FirstOrDefaultAsync();
@@ -112,22 +121,25 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Empresa")]
         public async Task<IActionResult> Empresa()
         {
-            var user = await _userManager.GetUserAsync(User);
-            var empresa = await _context.Empresas
-                .FirstOrDefaultAsync(e => e.ApplicationUserId == user!.Id);
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return Forbid();
 
-            if (empresa == null) return RedirectToAction("Index", "Home");
+            var empresa = await _context.Empresas
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.ApplicationUserId == userId && e.Ativa);
+
+            if (empresa == null) return Forbid();
 
             ViewBag.Empresa = empresa;
             ViewBag.EstagiariosAtivos = await _context.Estagios
                 .CountAsync(e => e.EmpresaId == empresa.Id && e.Estado == EstadoEstagio.Ativo);
             ViewBag.HorasPorValidar = await _context.RegistoHoras
-                .Include(r => r.Estagio)
                 .CountAsync(r => r.Estagio.EmpresaId == empresa.Id && r.Estado == EstadoHoras.Pendente);
             ViewBag.EstagiosConcluidos = await _context.Estagios
                 .CountAsync(e => e.EmpresaId == empresa.Id && e.Estado == EstadoEstagio.Concluido);
 
             ViewBag.UltimosEstagios = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Professor)
                 .Where(e => e.EmpresaId == empresa.Id)

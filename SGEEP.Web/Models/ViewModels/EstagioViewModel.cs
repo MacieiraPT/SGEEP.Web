@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.Rendering;
 using System.ComponentModel.DataAnnotations;
 using SGEEP.Core.Enums;
 
@@ -9,14 +9,17 @@ namespace SGEEP.Web.Models.ViewModels
         public int Id { get; set; }
 
         [Required(ErrorMessage = "O aluno é obrigatório")]
+        [Range(1, int.MaxValue, ErrorMessage = "O aluno é obrigatório")]
         [Display(Name = "Aluno")]
         public int AlunoId { get; set; }
 
         [Required(ErrorMessage = "A empresa é obrigatória")]
+        [Range(1, int.MaxValue, ErrorMessage = "A empresa é obrigatória")]
         [Display(Name = "Empresa")]
         public int EmpresaId { get; set; }
 
         [Required(ErrorMessage = "O professor é obrigatório")]
+        [Range(1, int.MaxValue, ErrorMessage = "O professor é obrigatório")]
         [Display(Name = "Professor Orientador")]
         public int ProfessorId { get; set; }
 

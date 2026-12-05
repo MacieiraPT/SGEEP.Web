@@ -1,6 +1,6 @@
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Infrastructure.Data;
 using SGEEP.Web.Middleware;
@@ -32,30 +32,44 @@ builder.Services.AddDefaultIdentity<IdentityUser>(options =>
 .AddRoles<IdentityRole>()
 .AddEntityFrameworkStores<ApplicationDbContext>();
 
-// Bloquear acesso à página de registo público
+// Revalidar o security stamp com frequência para que contas bloqueadas ou com
+// email/password alterados percam acesso rapidamente.
+builder.Services.Configure<SecurityStampValidatorOptions>(options =>
+{
+    options.ValidationInterval = TimeSpan.FromMinutes(5);
+});
+
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.LoginPath = "/Identity/Account/Login";
     options.AccessDeniedPath = "/Identity/Account/AccessDenied";
 });
 
+// Suporte a reverse proxies (X-Forwarded-For / X-Forwarded-Proto) para que
+// rate limiting, HTTPS redirection e IP de auditoria reflitam o cliente real.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+});
+
 // Serviços
 builder.Services.AddScoped<NotificacaoService>();
 builder.Services.AddScoped<AuditoriaService>();
+builder.Services.AddScoped<ContaIdentityService>();
 builder.Services.Configure<EmailSettings>(builder.Configuration.GetSection("Email"));
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.Configure<SupabaseSettings>(builder.Configuration.GetSection("Supabase"));
 builder.Services.AddSingleton<IFicheiroStorageService, SupabaseStorageService>();
 builder.Services.AddHttpContextAccessor();
 
-// Limites para upload de ficheiros
+// Limites para upload de ficheiros (11 MB acomoda ficheiros de 10 MB + overhead multipart)
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
 {
-    options.MultipartBodyLengthLimit = 52_428_800; // 50 MB
+    options.MultipartBodyLengthLimit = 11_534_336;
 });
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = 52_428_800; // 50 MB
+    options.Limits.MaxRequestBodySize = 11_534_336;
 });
 
 // MVC
@@ -81,6 +95,8 @@ AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseDeveloperExceptionPage();
@@ -95,34 +111,34 @@ app.UseStatusCodePagesWithReExecute("/Home/Error", "?statusCode={0}");
 
 app.UseHttpsRedirection();
 
-// Security headers. X-XSS-Protection is intentionally NOT set — modern OWASP
-// guidance is to omit it (or set it to "0"), as legacy XSS filters in browsers
-// have caused exploitable bugs of their own. Defense against XSS is enforced
-// via output encoding (Razor) and the CSP below.
+// Security headers. Atribuímos via indexer (em vez de Append) para não duplicar
+// cabeçalhos quando UseStatusCodePagesWithReExecute reexecuta o pipeline.
+// X-XSS-Protection é intencionalmente omitido (orientação OWASP moderna).
 app.Use(async (context, next) =>
 {
     var headers = context.Response.Headers;
-    headers.Append("X-Content-Type-Options", "nosniff");
-    headers.Append("X-Frame-Options", "DENY");
-    headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
-    headers.Append("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
-    headers.Append("Content-Security-Policy",
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+    headers["Content-Security-Policy"] =
         "default-src 'self'; " +
         "script-src 'self' https://cdn.jsdelivr.net; " +
-        // Bootstrap/Inter inline-styled views require 'unsafe-inline' for now.
+        // Bootstrap/Inter inline-styled views require 'unsafe-inline' for styles.
         "style-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com 'unsafe-inline'; " +
         "font-src 'self' https://cdn.jsdelivr.net https://fonts.gstatic.com data:; " +
         "img-src 'self' data:; " +
         "connect-src 'self'; " +
         "frame-ancestors 'none'; " +
         "base-uri 'self'; " +
-        "form-action 'self'");
+        "form-action 'self'";
     await next();
 });
 
-app.UseRateLimiter();
 app.UseStaticFiles();
 app.UseRouting();
+// UseRateLimiter tem de correr APÓS UseRouting para aplicar [EnableRateLimiting("login")] nos endpoints.
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<ForcePasswordChangeMiddleware>();

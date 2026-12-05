@@ -1,6 +1,6 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Identity;
+using SGEEP.Web.Helpers;
 
 namespace SGEEP.Web.Data
 {
@@ -37,7 +37,7 @@ namespace SGEEP.Web.Data
             // operator can capture it. Never ship a hard-coded default.
             var configuredPassword = configuration["Seed:AdminPassword"];
             var adminPassword = string.IsNullOrWhiteSpace(configuredPassword)
-                ? GerarPasswordAleatoria()
+                ? PasswordGenerator.GerarTemporaria(16)
                 : configuredPassword;
 
             var result = await userManager.CreateAsync(adminUser, adminPassword);
@@ -62,24 +62,6 @@ namespace SGEEP.Web.Data
             {
                 logger.LogInformation("Administrador inicial criado a partir da configuração (Seed:AdminPassword).");
             }
-        }
-
-        private static string GerarPasswordAleatoria()
-        {
-            const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-            const string lower = "abcdefghijkmnpqrstuvwxyz";
-            const string digits = "23456789";
-            const string special = "!@#$%";
-            const string all = upper + lower + digits + special;
-
-            var bytes = RandomNumberGenerator.GetBytes(16);
-            var chars = new char[16];
-            chars[0] = upper[bytes[0] % upper.Length];
-            chars[1] = digits[bytes[1] % digits.Length];
-            chars[2] = special[bytes[2] % special.Length];
-            for (int i = 3; i < 16; i++)
-                chars[i] = all[bytes[i] % all.Length];
-            return new string(chars);
         }
     }
 }

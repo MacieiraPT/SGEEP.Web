@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.Rendering;
 using System.ComponentModel.DataAnnotations;
 using SGEEP.Web.Validation;
 
@@ -15,10 +15,12 @@ namespace SGEEP.Web.Models.ViewModels
 
         [Required(ErrorMessage = "O email é obrigatório")]
         [EmailAddress(ErrorMessage = "Email inválido")]
+        [MaxLength(100)]
         [Display(Name = "Email")]
         public string Email { get; set; } = string.Empty;
 
         [Phone(ErrorMessage = "Telefone inválido")]
+        [MaxLength(20)]
         [Display(Name = "Telefone")]
         public string? Telefone { get; set; }
 
@@ -28,14 +30,17 @@ namespace SGEEP.Web.Models.ViewModels
         public string NIF { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "O número de aluno é obrigatório")]
+        [MaxLength(20)]
         [Display(Name = "Número de Aluno")]
         public string NumeroAluno { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "A turma é obrigatória")]
+        [MaxLength(10)]
         [Display(Name = "Turma")]
         public string Turma { get; set; } = string.Empty;
 
         [Required(ErrorMessage = "O curso é obrigatório")]
+        [Range(1, int.MaxValue, ErrorMessage = "O curso é obrigatório")]
         [Display(Name = "Curso")]
         public int CursoId { get; set; }
 

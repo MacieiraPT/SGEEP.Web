@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using SGEEP.Web.Validation;
 
 namespace SGEEP.Web.Models.ViewModels
@@ -38,10 +38,12 @@ namespace SGEEP.Web.Models.ViewModels
 
         [Required(ErrorMessage = "O email do tutor é obrigatório")]
         [EmailAddress(ErrorMessage = "Email inválido")]
+        [MaxLength(100)]
         [Display(Name = "Email do Tutor")]
         public string EmailTutor { get; set; } = string.Empty;
 
         [Phone(ErrorMessage = "Telefone inválido")]
+        [MaxLength(20)]
         [Display(Name = "Telefone do Tutor")]
         public string? TelefoneTutor { get; set; }
 

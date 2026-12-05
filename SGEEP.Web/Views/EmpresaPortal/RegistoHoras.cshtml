@@ -12,21 +12,6 @@
         </a>
     </div>
 
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-    @if (TempData["Erro"] != null)
-    {
-        <div class="alert alert-danger alert-dismissible fade show">
-            @TempData["Erro"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
     <div class="card shadow mb-4">
         <div class="card-body">
             <div class="row">
@@ -105,7 +90,7 @@
                                         </form>
                                         <button type="button" class="btn btn-sm btn-danger" title="Rejeitar"
                                                 data-bs-toggle="modal" data-bs-target="#modalRejeitar"
-                                                onclick="document.getElementById('rejeitarForm').action='@Url.Action("RejeitarHoras", new { id = r.Id })'">
+                                                data-sg-form-action="@Url.Action("RejeitarHoras", new { id = r.Id })">
                                             <i class="bi bi-x-lg"></i>
                                         </button>
                                     }
@@ -145,7 +130,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <form id="rejeitarForm" method="post">
+                <form id="rejeitarForm" method="post" data-sg-confirm-form>
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-danger">Rejeitar</button>
                 </form>

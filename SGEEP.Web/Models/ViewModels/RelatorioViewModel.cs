@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using SGEEP.Core.Enums;
 
 namespace SGEEP.Web.Models.ViewModels
@@ -18,7 +18,7 @@ namespace SGEEP.Web.Models.ViewModels
         [Display(Name = "Descrição")]
         public string? Descricao { get; set; }
 
-        [Display(Name = "Ficheiro (PDF ou DOCX)")]
+        [Display(Name = "Ficheiro (PDF, DOCX ou DOC)")]
         public IFormFile? Ficheiro { get; set; }
 
         public string? FicheiroPath { get; set; }

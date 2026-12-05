@@ -19,6 +19,7 @@ namespace SGEEP.Web.Models.ViewModels
         public int TotalLinhas { get; set; }
         public int Sucesso { get; set; }
         public int Erros { get; set; }
+        public bool EmailConfigurado { get; set; }
         public List<ImportLinhaResultado> Resultados { get; set; } = new();
     }
 
@@ -26,7 +27,13 @@ namespace SGEEP.Web.Models.ViewModels
     {
         public int Linha { get; set; }
         public string Nome { get; set; } = string.Empty;
+        public string? Email { get; set; }
         public bool Importado { get; set; }
         public string? Mensagem { get; set; }
+        /// <summary>
+        /// Preenchida apenas quando o servidor SMTP não está configurado, para que
+        /// o administrador possa entregar a credencial inicial de forma segura.
+        /// </summary>
+        public string? PasswordTemporaria { get; set; }
     }
 }

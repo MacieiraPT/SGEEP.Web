@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
+using SGEEP.Core.Enums;
 using SGEEP.Infrastructure.Data;
 using SGEEP.Web.Helpers;
 using SGEEP.Web.Models;
@@ -19,29 +20,28 @@ namespace SGEEP.Web.Controllers
         private readonly UserManager<IdentityUser> _userManager;
         private readonly AuditoriaService _auditoria;
         private readonly IEmailService _emailService;
+        private readonly ContaIdentityService _contaIdentity;
 
         public EmpresasController(
             ApplicationDbContext context,
             UserManager<IdentityUser> userManager,
             AuditoriaService auditoria,
-            IEmailService emailService)
+            IEmailService emailService,
+            ContaIdentityService contaIdentity)
         {
             _context = context;
             _userManager = userManager;
             _auditoria = auditoria;
             _emailService = emailService;
+            _contaIdentity = contaIdentity;
         }
 
         // GET: Empresas
         public async Task<IActionResult> Index(string? pesquisa, int? pagina)
         {
-            var query = _context.Empresas.AsQueryable();
-
-            if (!string.IsNullOrEmpty(pesquisa))
-                query = query.Where(e =>
-                    e.Nome.Contains(pesquisa) ||
-                    e.NIF.Contains(pesquisa) ||
-                    (e.Cidade != null && e.Cidade.Contains(pesquisa)));
+            var query = _context.Empresas
+                .AsNoTracking()
+                .FiltrarContem(_context, pesquisa, e => e.Nome, e => e.NIF, e => e.Cidade);
 
             ViewBag.Pesquisa = pesquisa;
             return View(await PaginatedList<Empresa>.CreateAsync(
@@ -52,6 +52,7 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var empresa = await _context.Empresas
+                .AsNoTracking()
                 .Include(e => e.Estagios)
                 .FirstOrDefaultAsync(e => e.Id == id);
 
@@ -60,6 +61,7 @@ namespace SGEEP.Web.Controllers
         }
 
         // GET: Empresas/Create
+        [Authorize(Roles = "Administrador")]
         public IActionResult Create()
         {
             return View(new EmpresaViewModel());
@@ -68,6 +70,7 @@ namespace SGEEP.Web.Controllers
         // POST: Empresas/Create
         [HttpPost]
         [ValidateAntiForgeryToken]
+        [Authorize(Roles = "Administrador")]
         public async Task<IActionResult> Create(EmpresaViewModel vm)
         {
             if (!ModelState.IsValid) return View(vm);
@@ -84,7 +87,6 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Criar conta Identity para o Tutor com password temporária aleatória
             var user = new IdentityUser
             {
                 UserName = vm.EmailTutor,
@@ -104,6 +106,9 @@ namespace SGEEP.Web.Controllers
             await _userManager.AddToRoleAsync(user, "Empresa");
             await _userManager.AddClaimAsync(user, new Claim("MustChangePassword", "true"));
 
+            if (!vm.Ativa)
+                await _contaIdentity.BloquearContaAsync(user.Id);
+
             var empresa = new Empresa
             {
                 Nome = vm.Nome,
@@ -119,7 +124,16 @@ namespace SGEEP.Web.Controllers
             };
 
             _context.Empresas.Add(empresa);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                await _contaIdentity.ApagarSeguroAsync(user);
+                ModelState.AddModelError("", "Não foi possível criar a empresa. Verifique se o NIF ou email já existem.");
+                return View(vm);
+            }
 
             await _auditoria.RegistarAsync("Criar", "Empresa", empresa.Id, $"Empresa '{empresa.Nome}' criada");
 
@@ -128,7 +142,7 @@ namespace SGEEP.Web.Controllers
                 "SGEEP — Conta Criada",
                 EmailTemplates.Envolver(
                     EmailTemplates.Saudacao(vm.NomeTutor) +
-                    $"<p>Foi criada uma conta no SGEEP para a empresa <strong>{vm.Nome}</strong>.</p>" +
+                    $"<p>Foi criada uma conta no SGEEP para a empresa <strong>{EmailTemplates.Texto(vm.Nome)}</strong>.</p>" +
                     EmailTemplates.TabelaCredenciais(vm.EmailTutor, passwordTemporaria) +
                     EmailTemplates.CaixaAviso("Deverá alterar a password no primeiro acesso.") +
                     EmailTemplates.Assinatura()));
@@ -176,6 +190,20 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
+            if (!vm.Ativa && empresa.Ativa &&
+                await _context.Estagios.AnyAsync(e => e.EmpresaId == id && e.Estado == EstadoEstagio.Ativo))
+            {
+                ModelState.AddModelError("Ativa", "Não é possível desativar a empresa enquanto tiver estágios ativos.");
+                return View(vm);
+            }
+
+            var sync = await _contaIdentity.SincronizarAsync(empresa.ApplicationUserId, vm.EmailTutor, vm.Ativa);
+            if (!sync.Sucesso)
+            {
+                ModelState.AddModelError(sync.ErroEmail != null ? "EmailTutor" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                return View(vm);
+            }
+
             empresa.Nome = vm.Nome;
             empresa.NIF = vm.NIF;
             empresa.Morada = vm.Morada;
@@ -200,14 +228,11 @@ namespace SGEEP.Web.Controllers
         [Authorize(Roles = "Administrador")]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
-            var empresa = await _context.Empresas
-                .Include(e => e.Estagios)
-                .FirstOrDefaultAsync(e => e.Id == id);
-
+            var empresa = await _context.Empresas.FindAsync(id);
             if (empresa == null) return NotFound();
 
-            var temEstagiosAtivos = empresa.Estagios
-                .Any(e => e.Estado == SGEEP.Core.Enums.EstadoEstagio.Ativo);
+            var temEstagiosAtivos = await _context.Estagios
+                .AnyAsync(e => e.EmpresaId == id && e.Estado == EstadoEstagio.Ativo);
 
             if (temEstagiosAtivos)
             {
@@ -215,17 +240,7 @@ namespace SGEEP.Web.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            // Bloquear conta Identity do Tutor
-            if (empresa.ApplicationUserId != null)
-            {
-                var user = await _userManager.FindByIdAsync(empresa.ApplicationUserId);
-                if (user != null)
-                {
-                    user.LockoutEnabled = true;
-                    user.LockoutEnd = DateTimeOffset.MaxValue;
-                    await _userManager.UpdateAsync(user);
-                }
-            }
+            await _contaIdentity.BloquearContaAsync(empresa.ApplicationUserId);
 
             empresa.Ativa = false;
             await _context.SaveChangesAsync();
@@ -235,6 +250,5 @@ namespace SGEEP.Web.Controllers
             TempData["Sucesso"] = $"Empresa {empresa.Nome} desativada com sucesso!";
             return RedirectToAction(nameof(Index));
         }
-
     }
 }
