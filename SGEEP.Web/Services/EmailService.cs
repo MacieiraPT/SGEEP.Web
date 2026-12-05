@@ -1,3 +1,4 @@
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.Extensions.Options;
@@ -75,11 +76,17 @@ namespace SGEEP.Web.Services
                 if (!string.IsNullOrEmpty(_settings.Utilizador))
                     await cliente.AuthenticateAsync(_settings.Utilizador, _settings.Palavra, cts.Token);
 
-                await cliente.SendAsync(mensagem, cancellationToken: cts.Token);
+                var resultado = await cliente.SendAsync(new SendRequest(mensagem), cts.Token);
                 await cliente.DisconnectAsync(true, cts.Token);
 
+                if (resultado.RejectedRecipients.Count > 0)
+                {
+                    _logger.LogWarning("Email enviado com destinatários rejeitados ({Rejeitados}): {Assunto}",
+                        string.Join(", ", resultado.RejectedRecipients), assunto);
+                }
+
                 _logger.LogInformation("Email enviado para {Destinatarios}: {Assunto}",
-                    string.Join(", ", mensagem.To), assunto);
+                    string.Join(", ", resultado.AcceptedRecipients), assunto);
             }
             catch (Exception ex)
             {

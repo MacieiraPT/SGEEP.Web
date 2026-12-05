@@ -653,3 +653,13 @@ a:hover { color: var(--sg-primary-active); }
 .btn:focus-visible {
     outline-offset: 2px;
 }
+
+/* ---- Validation summaries (evitar alert vazio quando não há erros) ---- */
+.validation-summary-valid {
+    display: none !important;
+}
+
+.validation-summary-errors ul {
+    margin: 0;
+    padding-left: 1.25rem;
+}

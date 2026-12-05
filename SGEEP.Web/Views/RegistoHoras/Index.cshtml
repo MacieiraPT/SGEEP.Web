@@ -99,7 +99,7 @@
                                     }
                                 </td>
                                 <td class="text-center">
-                                    @if (registo.Estado == EstadoHoras.Pendente)
+                                    @if (registo.Estado == EstadoHoras.Pendente && estagio?.Estado == EstadoEstagio.Ativo)
                                     {
                                         @if (User.IsInRole("Administrador") || User.IsInRole("Professor"))
                                         {

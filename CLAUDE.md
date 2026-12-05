@@ -10,7 +10,7 @@ Standalone pages (`Login.cshtml`, `Logout.cshtml`, `Error.cshtml`) bypass `_Layo
 
 ## Project Overview
 
-SGEEP (Sistema de Gestão de Estágios para Escolas Profissionais) is an internship and professional employability management system built as an ASP.NET Core 8 MVC application with a layered architecture. The UI and domain language is **Portuguese**.
+SGEEP (Sistema de Gestão de Estágios para Escolas Profissionais) is an internship and professional employability management system built as an ASP.NET Core 10 MVC application with a layered architecture. The UI and domain language is **Portuguese**.
 
 ## Architecture
 
@@ -44,14 +44,14 @@ IdentityUser (1) ── (0..1) Aluno | Professor | Empresa
 
 ## Tech Stack
 
-- **.NET 8.0** with nullable reference types and implicit usings
-- **PostgreSQL** via Npgsql.EntityFrameworkCore.PostgreSQL (EF Core 8)
+- **.NET 10.0 (LTS)** with nullable reference types and implicit usings
+- **PostgreSQL** via Npgsql.EntityFrameworkCore.PostgreSQL (EF Core 10)
 - **ASP.NET Core Identity** for authentication/authorization (4 roles)
-- **Supabase Storage** (`Supabase.Storage` NuGet) for private report storage + short-lived signed download URLs
+- **Supabase Storage** (`Supabase.Storage` v8 NuGet) for private report storage + short-lived signed download URLs
 - **Bootstrap 5.3.3** + Bootstrap Icons 1.11.3 (CDN with SHA-384 SRI)
 - **jQuery** with unobtrusive validation (`wwwroot/lib/`)
 - **QuestPDF** for PDF generation, **ClosedXML** for Excel import/export
-- **MailKit** for SMTP email delivery (explicit TLS/STARTTLS via `Email:UsarSsl`)
+- **MailKit 5** for SMTP email delivery (explicit TLS/STARTTLS via `Email:UsarSsl`)
 
 ## Development Commands
 

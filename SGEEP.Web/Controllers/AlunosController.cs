@@ -190,6 +190,9 @@ namespace SGEEP.Web.Controllers
             await _userManager.AddToRoleAsync(user, "Aluno");
             await _userManager.AddClaimAsync(user, new Claim("MustChangePassword", "true"));
 
+            if (!vm.Ativo)
+                await _contaIdentity.BloquearContaAsync(user.Id);
+
             var aluno = new Aluno
             {
                 Nome = vm.Nome,
@@ -200,7 +203,7 @@ namespace SGEEP.Web.Controllers
                 Turma = vm.Turma,
                 CursoId = vm.CursoId,
                 ApplicationUserId = user.Id,
-                Ativo = true
+                Ativo = vm.Ativo
             };
 
             _context.Alunos.Add(aluno);
@@ -314,24 +317,33 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            var sync = await _contaIdentity.SincronizarAsync(aluno.ApplicationUserId, vm.Email, vm.Ativo);
-            if (!sync.Sucesso)
+            var editOk = await ContaIdentityService.ExecutarEmTransacaoAsync(_context, async () =>
             {
-                ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                var sync = await _contaIdentity.SincronizarAsync(aluno.ApplicationUserId, vm.Email, vm.Ativo);
+                if (!sync.Sucesso)
+                {
+                    ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                    return false;
+                }
+
+                aluno.Nome = vm.Nome;
+                aluno.Email = vm.Email;
+                aluno.Telefone = vm.Telefone;
+                aluno.NIF = vm.NIF;
+                aluno.NumeroAluno = vm.NumeroAluno;
+                aluno.Turma = vm.Turma;
+                aluno.CursoId = vm.CursoId;
+                aluno.Ativo = vm.Ativo;
+
+                await _context.SaveChangesAsync();
+                return true;
+            });
+
+            if (!editOk)
+            {
                 vm.Cursos = await GetCursosSelectList();
                 return View(vm);
             }
-
-            aluno.Nome = vm.Nome;
-            aluno.Email = vm.Email;
-            aluno.Telefone = vm.Telefone;
-            aluno.NIF = vm.NIF;
-            aluno.NumeroAluno = vm.NumeroAluno;
-            aluno.Turma = vm.Turma;
-            aluno.CursoId = vm.CursoId;
-            aluno.Ativo = vm.Ativo;
-
-            await _context.SaveChangesAsync();
 
             await _auditoria.RegistarAsync("Editar", "Aluno", aluno.Id, $"Aluno '{aluno.Nome}' editado");
 

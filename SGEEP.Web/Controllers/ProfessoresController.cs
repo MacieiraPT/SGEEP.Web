@@ -138,6 +138,9 @@ namespace SGEEP.Web.Controllers
             await _userManager.AddToRoleAsync(user, "Professor");
             await _userManager.AddClaimAsync(user, new Claim("MustChangePassword", "true"));
 
+            if (!vm.Ativo)
+                await _contaIdentity.BloquearContaAsync(user.Id);
+
             var professor = new Professor
             {
                 Nome = vm.Nome,
@@ -147,7 +150,7 @@ namespace SGEEP.Web.Controllers
                 CursoId = vm.CursoId,
                 DiretorCurso = vm.DiretorCurso,
                 ApplicationUserId = user.Id,
-                Ativo = true
+                Ativo = vm.Ativo
             };
 
             _context.Professores.Add(professor);
@@ -242,23 +245,32 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            var sync = await _contaIdentity.SincronizarAsync(professor.ApplicationUserId, vm.Email, vm.Ativo);
-            if (!sync.Sucesso)
+            var editOk = await ContaIdentityService.ExecutarEmTransacaoAsync(_context, async () =>
             {
-                ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                var sync = await _contaIdentity.SincronizarAsync(professor.ApplicationUserId, vm.Email, vm.Ativo);
+                if (!sync.Sucesso)
+                {
+                    ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                    return false;
+                }
+
+                professor.Nome = vm.Nome;
+                professor.Email = vm.Email;
+                professor.Telefone = vm.Telefone;
+                professor.NIF = vm.NIF;
+                professor.CursoId = vm.CursoId;
+                professor.DiretorCurso = vm.DiretorCurso;
+                professor.Ativo = vm.Ativo;
+
+                await _context.SaveChangesAsync();
+                return true;
+            });
+
+            if (!editOk)
+            {
                 vm.Cursos = await GetCursosSelectList();
                 return View(vm);
             }
-
-            professor.Nome = vm.Nome;
-            professor.Email = vm.Email;
-            professor.Telefone = vm.Telefone;
-            professor.NIF = vm.NIF;
-            professor.CursoId = vm.CursoId;
-            professor.DiretorCurso = vm.DiretorCurso;
-            professor.Ativo = vm.Ativo;
-
-            await _context.SaveChangesAsync();
 
             await _auditoria.RegistarAsync("Editar", "Professor", professor.Id, $"Professor '{professor.Nome}' editado");
 

@@ -78,7 +78,8 @@
                             </a>
                         }
                         @if ((User.IsInRole("Administrador") || User.IsInRole("Professor"))
-                            && relatorio.Estado == EstadoRelatorio.Submetido)
+                            && estagio?.Estado == EstadoEstagio.Ativo
+                            && (relatorio.Estado == EstadoRelatorio.Submetido || relatorio.Estado == EstadoRelatorio.EmRevisao))
                         {
                             <a asp-action="Avaliar" asp-route-id="@relatorio.Id"
                                class="btn btn-sm btn-warning">
