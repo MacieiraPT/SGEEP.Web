@@ -197,24 +197,30 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            var sync = await _contaIdentity.SincronizarAsync(empresa.ApplicationUserId, vm.EmailTutor, vm.Ativa);
-            if (!sync.Sucesso)
+            var editOk = await ContaIdentityService.ExecutarEmTransacaoAsync(_context, async () =>
             {
-                ModelState.AddModelError(sync.ErroEmail != null ? "EmailTutor" : "", sync.ErroEmail ?? sync.ErroGeral!);
-                return View(vm);
-            }
+                var sync = await _contaIdentity.SincronizarAsync(empresa.ApplicationUserId, vm.EmailTutor, vm.Ativa);
+                if (!sync.Sucesso)
+                {
+                    ModelState.AddModelError(sync.ErroEmail != null ? "EmailTutor" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                    return false;
+                }
 
-            empresa.Nome = vm.Nome;
-            empresa.NIF = vm.NIF;
-            empresa.Morada = vm.Morada;
-            empresa.Cidade = vm.Cidade;
-            empresa.Setor = vm.Setor;
-            empresa.NomeTutor = vm.NomeTutor;
-            empresa.EmailTutor = vm.EmailTutor;
-            empresa.TelefoneTutor = vm.TelefoneTutor;
-            empresa.Ativa = vm.Ativa;
+                empresa.Nome = vm.Nome;
+                empresa.NIF = vm.NIF;
+                empresa.Morada = vm.Morada;
+                empresa.Cidade = vm.Cidade;
+                empresa.Setor = vm.Setor;
+                empresa.NomeTutor = vm.NomeTutor;
+                empresa.EmailTutor = vm.EmailTutor;
+                empresa.TelefoneTutor = vm.TelefoneTutor;
+                empresa.Ativa = vm.Ativa;
 
-            await _context.SaveChangesAsync();
+                await _context.SaveChangesAsync();
+                return true;
+            });
+
+            if (!editOk) return View(vm);
 
             await _auditoria.RegistarAsync("Editar", "Empresa", empresa.Id, $"Empresa '{empresa.Nome}' editada");
 

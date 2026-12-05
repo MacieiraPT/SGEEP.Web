@@ -160,15 +160,15 @@ namespace SGEEP.Web.Controllers
 
         // GET: Account/GerirUtilizadores
         [Authorize(Roles = "Administrador")]
-        public async Task<IActionResult> GerirUtilizadores(string? pesquisa)
+        public async Task<IActionResult> GerirUtilizadores(string? pesquisa, int? pagina)
         {
             var users = _userManager.Users
                 .AsNoTracking()
-                .FiltrarContem(_context, pesquisa, u => u.Email, u => u.UserName);
+                .FiltrarContem(_context, pesquisa, u => u.Email, u => u.UserName)
+                .OrderBy(u => u.Email);
 
-            var lista = await users.OrderBy(u => u.Email).Take(50).ToListAsync();
             ViewBag.Pesquisa = pesquisa;
-            return View(lista);
+            return View(await SGEEP.Web.Models.PaginatedList<IdentityUser>.CreateAsync(users, pagina ?? 1, 20));
         }
 
         private IActionResult RedirecionarAposReset() =>

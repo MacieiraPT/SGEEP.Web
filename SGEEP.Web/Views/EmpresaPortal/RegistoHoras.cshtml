@@ -80,7 +80,7 @@
                                     }
                                 </td>
                                 <td>
-                                    @if (r.Estado == EstadoHoras.Pendente)
+                                    @if (r.Estado == EstadoHoras.Pendente && Model.Estado == EstadoEstagio.Ativo)
                                     {
                                         <form asp-action="ValidarHoras" asp-route-id="@r.Id" method="post" class="d-inline">
                                             @Html.AntiForgeryToken()

@@ -1,12 +1,13 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace SGEEP.Web.Services
 {
     /// <summary>
     /// Mantém a conta <see cref="IdentityUser"/> sincronizada com as entidades de
     /// domínio (<c>Aluno</c>, <c>Professor</c>, <c>Empresa</c>): email/username,
-    /// bloqueio permanente com invalidação de sessão (security stamp) e rollback
-    /// compensatório quando a gravação de domínio falha após criar a conta.
+    /// bloqueio permanente com invalidação de sessão (security stamp), execução
+    /// transacional (em bases de dados relacionais) e rollback compensatório.
     /// </summary>
     public class ContaIdentityService
     {
@@ -27,6 +28,33 @@ namespace SGEEP.Web.Services
 
         public static bool EstaDesativadaPermanentemente(IdentityUser user) =>
             user.LockoutEnd.HasValue && user.LockoutEnd.Value >= LimiarDesativacaoPermanente;
+
+        /// <summary>
+        /// Executa uma operação combinada Identity + domínio dentro de uma transação
+        /// quando o provider é relacional (PostgreSQL). Em EF Core InMemory (testes)
+        /// executa diretamente porque transações não são suportadas pelo provider.
+        /// </summary>
+        public static async Task<bool> ExecutarEmTransacaoAsync(DbContext db, Func<Task<bool>> operacao)
+        {
+            if (!db.Database.IsRelational())
+                return await operacao();
+
+            await using var tx = await db.Database.BeginTransactionAsync();
+            try
+            {
+                var sucesso = await operacao();
+                if (sucesso)
+                    await tx.CommitAsync();
+                else
+                    await tx.RollbackAsync();
+                return sucesso;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+        }
 
         public async Task<(bool Sucesso, string? ErroEmail, string? ErroGeral)> SincronizarAsync(
             string? userId,
@@ -56,7 +84,10 @@ namespace SGEEP.Web.Services
                     return (false, null, string.Join("; ", resUserName.Errors.Select(e => e.Description)));
 
                 user.EmailConfirmed = true;
-                await _userManager.UpdateAsync(user);
+                var resUpdate = await _userManager.UpdateAsync(user);
+                if (!resUpdate.Succeeded)
+                    return (false, null, string.Join("; ", resUpdate.Errors.Select(e => e.Description)));
+
                 await _userManager.UpdateSecurityStampAsync(user);
             }
 

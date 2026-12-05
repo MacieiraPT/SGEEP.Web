@@ -8,17 +8,14 @@ namespace SGEEP.Web.Services
 {
     /// <summary>
     /// Cliente de Storage do Supabase, usado para guardar e disponibilizar os
-    /// relatórios dos estágios. Usa o package oficial <c>Supabase.Storage</c>
-    /// — ver https://github.com/supabase-community/storage-csharp.
+    /// relatórios dos estágios. Usa o package oficial <c>Supabase.Storage</c> (v8).
     ///
     /// Decisões:
-    /// • Autentica como service_role (bypassa RLS). O segredo nunca é exposto
-    ///   ao cliente — só é usado neste serviço, registado como Singleton.
-    /// • Downloads são feitos via signed URL (TTL curto) e redirect HTTP, não
-    ///   via streaming proxy. Poupa memória + bandwidth e mantém a autorização
-    ///   no servidor (o link só é gerado depois de validar permissões).
-    /// • Uploads continuam server-mediados porque queremos correr validações
-    ///   (magic bytes, tamanho) antes de aceitar o ficheiro.
+    /// • Autentica com chave elevada no servidor (service_role / secret key, bypassa RLS).
+    ///   O segredo nunca é exposto ao cliente — só é usado neste serviço (Singleton).
+    /// • Downloads são feitos via signed URL (TTL curto) e redirect HTTP, mantendo
+    ///   a autorização no servidor sem fazer proxy do ficheiro em memória.
+    /// • Uploads são server-mediados para validar extensão, tamanho e magic bytes.
     /// </summary>
     public class SupabaseStorageService : IFicheiroStorageService
     {
@@ -66,7 +63,14 @@ namespace SGEEP.Web.Services
                 ["apikey"] = _settings.ServiceKey
             };
 
-            _storage = new SupabaseClient(baseUrl, headers);
+            var clientOptions = new ClientOptions
+            {
+                HttpUploadTimeout = _timeout,
+                HttpRequestTimeout = _timeout,
+                HttpDownloadTimeout = _timeout
+            };
+
+            _storage = new SupabaseClient(baseUrl, clientOptions, headers);
         }
 
         public async Task<string> EnviarAsync(Stream conteudo, string nomeUnico, string contentType, CancellationToken ct = default)
@@ -74,9 +78,6 @@ namespace SGEEP.Web.Services
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(_timeout);
 
-            // O cliente Supabase.Storage (v2) aceita byte[] mas não Stream para
-            // upload. Os relatórios estão limitados a 10MB pelo controller, por
-            // isso o buffer temporário cabe em memória sem problema.
             byte[] bytes;
             using (var ms = new MemoryStream())
             {
@@ -94,7 +95,9 @@ namespace SGEEP.Web.Services
                         ContentType = contentType,
                         CacheControl = "3600",
                         Upsert = false
-                    }).WaitAsync(cts.Token);
+                    },
+                    onProgress: null,
+                    cancellationToken: cts.Token);
 
                 return nomeUnico;
             }
@@ -132,11 +135,6 @@ namespace SGEEP.Web.Services
 
             try
             {
-                // Não passamos DownloadOptions ao cliente: a versão 2.4.1 do
-                // Supabase.Storage anexa `?download=...` mesmo que o URL já tenha
-                // `?token=...`, produzindo um URL inválido com dois `?` e o token
-                // a falhar como "Invalid Compact JWS". Geramos o URL assinado
-                // limpo e anexamos `&download=<nome>` à mão.
                 var url = await _storage.From(_settings.NomeBucket)
                     .CreateSignedUrl(caminhoFicheiro, _signedUrlSegundos)
                     .WaitAsync(cts.Token);

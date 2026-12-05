@@ -50,6 +50,29 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+
+    var section = builder.Configuration.GetSection("ForwardedHeaders");
+    if (section.GetValue<bool>("TrustAllProxies"))
+    {
+        // Apenas para plataformas PaaS/cloud com IPs de ingress efémeros atrás de proxy controlado.
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+    }
+    else
+    {
+        foreach (var proxy in section.GetSection("KnownProxies").Get<string[]>() ?? Array.Empty<string>())
+        {
+            if (System.Net.IPAddress.TryParse(proxy.Trim(), out var ip))
+                options.KnownProxies.Add(ip);
+        }
+
+        foreach (var cidr in section.GetSection("KnownNetworks").Get<string[]>() ?? Array.Empty<string>())
+        {
+            if (System.Net.IPNetwork.TryParse(cidr.Trim(), out var network))
+                options.KnownIPNetworks.Add(network);
+        }
+    }
 });
 
 // Serviços
