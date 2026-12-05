@@ -1,4 +1,4 @@
-﻿@model SGEEP.Core.Entities.Empresa
+@model SGEEP.Core.Entities.Empresa
 @{
     ViewData["Title"] = "Detalhes da Empresa";
 }
@@ -67,9 +67,12 @@
                     <a asp-action="Index" class="btn btn-secondary">
                         <i class="bi bi-arrow-left"></i> Voltar
                     </a>
-                    <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-warning">
-                        <i class="bi bi-pencil"></i> Editar
-                    </a>
+                    @if (User.IsInRole("Administrador"))
+                    {
+                        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-warning">
+                            <i class="bi bi-pencil"></i> Editar
+                        </a>
+                    }
                 </div>
             </div>
         </div>

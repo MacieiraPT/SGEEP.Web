@@ -1,4 +1,4 @@
-﻿@model SGEEP.Core.Entities.Estagio
+@model SGEEP.Core.Entities.Estagio
 @using SGEEP.Core.Enums
 @{
     ViewData["Title"] = "Detalhes do Estágio";
@@ -193,29 +193,32 @@
                     <a asp-action="Index" class="btn btn-secondary">
                         <i class="bi bi-arrow-left"></i> Voltar
                     </a>
-                    @if (Model.Estado == EstadoEstagio.Pendente)
+                    @if (User.IsInRole("Administrador") || ViewBag.EhDiretorCurso == true)
                     {
-                        <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-warning">
-                            <i class="bi bi-pencil"></i> Editar
-                        </a>
-                        <button type="button" class="btn btn-success"
-                                onclick="confirmarAtivar()">
-                            <i class="bi bi-play-fill"></i> Ativar Estágio
-                        </button>
-                        <button type="button" class="btn btn-danger"
-                                onclick="confirmarCancelar()">
-                            <i class="bi bi-x-lg"></i> Cancelar Estágio
-                        </button>
-                    }
-                    @if (Model.Estado == EstadoEstagio.Ativo)
-                    {
-                        <a asp-action="Concluir" asp-route-id="@Model.Id" class="btn btn-primary">
-                            <i class="bi bi-check2-all"></i> Concluir e Avaliar
-                        </a>
-                        <button type="button" class="btn btn-danger"
-                                onclick="confirmarCancelar()">
-                            <i class="bi bi-x-lg"></i> Cancelar Estágio
-                        </button>
+                        @if (Model.Estado == EstadoEstagio.Pendente)
+                        {
+                            <a asp-action="Edit" asp-route-id="@Model.Id" class="btn btn-warning">
+                                <i class="bi bi-pencil"></i> Editar
+                            </a>
+                            <button type="button" class="btn btn-success"
+                                    data-bs-toggle="modal" data-bs-target="#modalAtivar">
+                                <i class="bi bi-play-fill"></i> Ativar Estágio
+                            </button>
+                            <button type="button" class="btn btn-danger"
+                                    data-bs-toggle="modal" data-bs-target="#modalCancelar">
+                                <i class="bi bi-x-lg"></i> Cancelar Estágio
+                            </button>
+                        }
+                        @if (Model.Estado == EstadoEstagio.Ativo)
+                        {
+                            <a asp-action="Concluir" asp-route-id="@Model.Id" class="btn btn-primary">
+                                <i class="bi bi-check2-all"></i> Concluir e Avaliar
+                            </a>
+                            <button type="button" class="btn btn-danger"
+                                    data-bs-toggle="modal" data-bs-target="#modalCancelar">
+                                <i class="bi bi-x-lg"></i> Cancelar Estágio
+                            </button>
+                        }
                     }
                 </div>
             </div>
@@ -284,15 +287,4 @@
             </div>
         </div>
     </div>
-}
-
-@section Scripts {
-    <script>
-        function confirmarAtivar() {
-            new bootstrap.Modal(document.getElementById('modalAtivar')).show();
-        }
-        function confirmarCancelar() {
-            new bootstrap.Modal(document.getElementById('modalCancelar')).show();
-        }
-    </script>
 }

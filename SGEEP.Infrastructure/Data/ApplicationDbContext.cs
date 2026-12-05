@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
 
@@ -26,17 +26,19 @@ namespace SGEEP.Infrastructure.Data
         {
             base.OnModelCreating(builder);
 
-            // Professor → Estágios (1:N)
+            // Professor → Estágios (1:N) — soft-delete via Ativo, impedir cascade acidental
             builder.Entity<Professor>()
                 .HasMany(p => p.Estagios)
                 .WithOne(e => e.Professor)
-                .HasForeignKey(e => e.ProfessorId);
+                .HasForeignKey(e => e.ProfessorId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Empresa → Estágios (1:N)
             builder.Entity<Empresa>()
                 .HasMany(e => e.Estagios)
                 .WithOne(e => e.Empresa)
-                .HasForeignKey(e => e.EmpresaId);
+                .HasForeignKey(e => e.EmpresaId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Estágio → RegistoHoras (1:N)
             builder.Entity<Estagio>()
@@ -60,22 +62,27 @@ namespace SGEEP.Infrastructure.Data
             builder.Entity<Curso>()
                 .HasMany(c => c.Alunos)
                 .WithOne(a => a.Curso)
-                .HasForeignKey(a => a.CursoId);
+                .HasForeignKey(a => a.CursoId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Curso → Professores (1:N)
             builder.Entity<Curso>()
                 .HasMany(c => c.Professores)
                 .WithOne(p => p.Curso)
-                .HasForeignKey(p => p.CursoId);
+                .HasForeignKey(p => p.CursoId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Empresa - NIF único
             builder.Entity<Empresa>()
                 .HasIndex(e => e.NIF)
                 .IsUnique();
 
-            // Aluno - NIF único
+            // Aluno - NIF e número de aluno únicos
             builder.Entity<Aluno>()
                 .HasIndex(a => a.NIF)
+                .IsUnique();
+            builder.Entity<Aluno>()
+                .HasIndex(a => a.NumeroAluno)
                 .IsUnique();
 
             // Professor - NIF único
@@ -84,9 +91,6 @@ namespace SGEEP.Infrastructure.Data
                 .IsUnique();
 
             // Índices em colunas usadas nas verificações de identidade/autorização
-            // (`p.Email == userEmail`, `a.ApplicationUserId == user.Id`, etc.).
-            // Sem estes índices o Postgres faz Seq Scan nestas tabelas a cada
-            // pedido — ver references/query-missing-indexes.md.
             builder.Entity<Professor>()
                 .HasIndex(p => p.Email);
             builder.Entity<Professor>()
@@ -98,10 +102,17 @@ namespace SGEEP.Infrastructure.Data
             builder.Entity<Empresa>()
                 .HasIndex(e => e.ApplicationUserId);
 
+            // Auditoria: alinhado com a migração AdicionarRegistoAuditoria
+            builder.Entity<RegistoAuditoria>()
+                .HasIndex(r => r.DataHora);
+            builder.Entity<RegistoAuditoria>()
+                .HasIndex(r => r.ApplicationUserId);
+
             // Notificações: lookup + ordering por utilizador (composite, DataCriacao
             // descendente para servir o "últimas N" diretamente do índice).
             builder.Entity<Notificacao>()
                 .HasIndex(n => new { n.ApplicationUserId, n.DataCriacao })
+                .IsDescending(false, true)
                 .HasDatabaseName("IX_Notificacoes_User_Data");
 
             // RegistoHoras: queries por estágio + range de datas (Estagios.Edit
@@ -110,12 +121,12 @@ namespace SGEEP.Infrastructure.Data
                 .HasIndex(r => new { r.EstagioId, r.Data })
                 .HasDatabaseName("IX_RegistoHoras_Estagio_Data");
 
-            // Remover shadow property AlunoId1 — configurar explicitamente a relação
+            // Relação explícita Aluno → Estágios (sem shadow property AlunoId1)
             builder.Entity<Estagio>()
                 .HasOne(e => e.Aluno)
                 .WithMany(a => a.Estagios)
                 .HasForeignKey(e => e.AlunoId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Seed dos 8 cursos
             builder.Entity<Curso>().HasData(

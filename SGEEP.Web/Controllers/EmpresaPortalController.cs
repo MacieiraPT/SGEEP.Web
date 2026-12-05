@@ -33,19 +33,24 @@ namespace SGEEP.Web.Controllers
 
         private async Task<int?> GetEmpresaIdAsync()
         {
-            var user = await _userManager.GetUserAsync(User);
-            var empresa = await _context.Empresas
-                .FirstOrDefaultAsync(e => e.ApplicationUserId == user!.Id && e.Ativa);
-            return empresa?.Id;
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return null;
+
+            return await _context.Empresas
+                .AsNoTracking()
+                .Where(e => e.ApplicationUserId == userId && e.Ativa)
+                .Select(e => (int?)e.Id)
+                .FirstOrDefaultAsync();
         }
 
         // GET: EmpresaPortal/MeusEstagios
         public async Task<IActionResult> MeusEstagios()
         {
             var empresaId = await GetEmpresaIdAsync();
-            if (empresaId == null) return RedirectToAction("Index", "Home");
+            if (empresaId == null) return Forbid();
 
             var estagios = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
                 .Include(e => e.Professor)
                 .Include(e => e.RegistoHoras)
@@ -60,11 +65,12 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> RegistoHoras(int id)
         {
             var empresaId = await GetEmpresaIdAsync();
-            if (empresaId == null) return RedirectToAction("Index", "Home");
+            if (empresaId == null) return Forbid();
 
             var estagio = await _context.Estagios
+                .AsNoTracking()
                 .Include(e => e.Aluno)
-                .Include(e => e.RegistoHoras.OrderByDescending(r => r.Data))
+                .Include(e => e.RegistoHoras.OrderByDescending(r => r.Data).ThenByDescending(r => r.Id))
                 .FirstOrDefaultAsync(e => e.Id == id && e.EmpresaId == empresaId);
 
             if (estagio == null) return NotFound();
@@ -78,7 +84,7 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> ValidarHoras(int id)
         {
             var empresaId = await GetEmpresaIdAsync();
-            if (empresaId == null) return RedirectToAction("Index", "Home");
+            if (empresaId == null) return Forbid();
 
             var registo = await _context.RegistoHoras
                 .Include(r => r.Estagio).ThenInclude(e => e.Aluno)
@@ -130,7 +136,7 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> RejeitarHoras(int id)
         {
             var empresaId = await GetEmpresaIdAsync();
-            if (empresaId == null) return RedirectToAction("Index", "Home");
+            if (empresaId == null) return Forbid();
 
             var registo = await _context.RegistoHoras
                 .Include(r => r.Estagio).ThenInclude(e => e.Aluno)

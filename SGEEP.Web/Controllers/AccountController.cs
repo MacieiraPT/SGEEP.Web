@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -6,7 +7,6 @@ using SGEEP.Infrastructure.Data;
 using SGEEP.Web.Helpers;
 using SGEEP.Web.Models.ViewModels;
 using SGEEP.Web.Services;
-using System.Security.Claims;
 
 namespace SGEEP.Web.Controllers
 {
@@ -33,6 +33,9 @@ namespace SGEEP.Web.Controllers
             _emailService = emailService;
         }
 
+        private bool EhApenasProfessor() =>
+            User.IsInRole("Professor") && !User.IsInRole("Administrador");
+
         // GET: Account/ChangePassword
         public IActionResult ChangePassword()
         {
@@ -57,13 +60,11 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Remove the MustChangePassword claim
             var claims = await _userManager.GetClaimsAsync(user);
             var mustChangeClaim = claims.FirstOrDefault(c => c.Type == "MustChangePassword");
             if (mustChangeClaim != null)
                 await _userManager.RemoveClaimAsync(user, mustChangeClaim);
 
-            // Re-sign in to refresh the cookie (without the claim)
             await _signInManager.RefreshSignInAsync(user);
 
             await _auditoria.RegistarAsync("AlterarPassword", "Utilizador", null, $"Utilizador '{user.Email}' alterou a sua password");
@@ -74,18 +75,20 @@ namespace SGEEP.Web.Controllers
 
         // GET: Account/ResetPassword?userId=xxx
         [Authorize(Roles = "Administrador,Professor")]
-        public async Task<IActionResult> ResetPassword(string userId)
+        public async Task<IActionResult> ResetPassword(string? userId)
         {
             if (string.IsNullOrEmpty(userId)) return BadRequest();
 
             var user = await _userManager.FindByIdAsync(userId);
             if (user == null) return NotFound();
 
-            // Professor DC só pode repor password de alunos do seu curso
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor() && !await ProfessorDCPodeReporPasswordAsync(userId))
+                return Forbid();
+
+            if (await ContaEstaDesativadaAsync(user))
             {
-                if (!await ProfessorDCPodeReporPassword(userId))
-                    return Forbid();
+                TempData["Erro"] = "Não é possível repor a password de uma conta desativada. Reative o utilizador primeiro.";
+                return RedirecionarAposReset();
             }
 
             ViewBag.TargetEmail = user.Email;
@@ -94,27 +97,28 @@ namespace SGEEP.Web.Controllers
         }
 
         // POST: Account/ResetPassword
-        [HttpPost]
+        [HttpPost, ActionName("ResetPassword")]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Administrador,Professor")]
-        public async Task<IActionResult> ResetPassword(string userId, string dummy)
+        public async Task<IActionResult> ResetPasswordConfirmed(string? userId)
         {
             if (string.IsNullOrEmpty(userId)) return BadRequest();
 
             var user = await _userManager.FindByIdAsync(userId);
             if (user == null) return NotFound();
 
-            // Professor DC só pode repor password de alunos do seu curso
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor() && !await ProfessorDCPodeReporPasswordAsync(userId))
+                return Forbid();
+
+            // Nunca desbloquear contas desativadas administrativamente (LockoutEnd = MaxValue ou Ativo = false)
+            if (await ContaEstaDesativadaAsync(user))
             {
-                if (!await ProfessorDCPodeReporPassword(userId))
-                    return Forbid();
+                TempData["Erro"] = "Não é possível repor a password de uma conta desativada. Reative o utilizador primeiro.";
+                return RedirecionarAposReset();
             }
 
-            // Generate new random password
             var novaPassword = PasswordGenerator.GerarTemporaria();
 
-            // Remove old password and set new one
             var token = await _userManager.GeneratePasswordResetTokenAsync(user);
             var result = await _userManager.ResetPasswordAsync(user, token, novaPassword);
             if (!result.Succeeded)
@@ -126,63 +130,86 @@ namespace SGEEP.Web.Controllers
                 return View();
             }
 
-            // Force password change on next login
             var existingClaims = await _userManager.GetClaimsAsync(user);
             if (!existingClaims.Any(c => c.Type == "MustChangePassword"))
                 await _userManager.AddClaimAsync(user, new Claim("MustChangePassword", "true"));
 
-            // Unlock account if it was locked
-            if (await _userManager.IsLockedOutAsync(user))
+            // Limpar apenas bloqueio temporário por tentativas falhadas (brute-force)
+            if (await _userManager.IsLockedOutAsync(user) && !ContaIdentityService.EstaDesativadaPermanentemente(user))
             {
                 await _userManager.SetLockoutEndDateAsync(user, null);
                 await _userManager.ResetAccessFailedCountAsync(user);
             }
 
             var resetPor = User.IsInRole("Administrador") ? "administrador" : "diretor de curso";
-            await _auditoria.RegistarAsync("ResetPassword", "Utilizador", null, $"Password do utilizador '{user.Email}' foi reposta pelo {resetPor}");
+            await _auditoria.RegistarAsync("ResetPassword", "Utilizador", null,
+                $"Password do utilizador '{user.Email}' foi reposta pelo {resetPor}");
 
-            // Enviar email com nova password
             if (!string.IsNullOrEmpty(user.Email))
                 await _emailService.EnviarAsync(user.Email,
                     "SGEEP — Password Reposta",
                     EmailTemplates.Envolver(
-                        $"<p>A sua password no SGEEP foi reposta pelo administrador.</p>" +
+                        $"<p>A sua password no SGEEP foi reposta pelo {resetPor}.</p>" +
                         EmailTemplates.TabelaCredenciais(user.Email!, novaPassword) +
                         EmailTemplates.CaixaAviso("Deverá alterar a password no próximo acesso.") +
                         EmailTemplates.Assinatura()));
 
             TempData["Sucesso"] = $"Password de {user.Email} reposta! Nova password temporária: {novaPassword}";
-            return RedirectToAction("Index", "Home");
+            return RedirecionarAposReset();
         }
 
         // GET: Account/GerirUtilizadores
         [Authorize(Roles = "Administrador")]
         public async Task<IActionResult> GerirUtilizadores(string? pesquisa)
         {
-            var users = _userManager.Users.AsQueryable();
-
-            if (!string.IsNullOrEmpty(pesquisa))
-                users = users.Where(u => u.Email!.Contains(pesquisa) || u.UserName!.Contains(pesquisa));
+            var users = _userManager.Users
+                .AsNoTracking()
+                .FiltrarContem(_context, pesquisa, u => u.Email, u => u.UserName);
 
             var lista = await users.OrderBy(u => u.Email).Take(50).ToListAsync();
             ViewBag.Pesquisa = pesquisa;
             return View(lista);
         }
 
-        private async Task<bool> ProfessorDCPodeReporPassword(string targetUserId)
+        private IActionResult RedirecionarAposReset() =>
+            User.IsInRole("Administrador")
+                ? RedirectToAction(nameof(GerirUtilizadores))
+                : RedirectToAction("Index", "Alunos");
+
+        private async Task<bool> ContaEstaDesativadaAsync(IdentityUser user)
         {
-            var userEmail = User.Identity!.Name;
+            if (ContaIdentityService.EstaDesativadaPermanentemente(user))
+                return true;
+
+            var alunoInativo = await _context.Alunos
+                .AnyAsync(a => a.ApplicationUserId == user.Id && !a.Ativo);
+            if (alunoInativo) return true;
+
+            var profInativo = await _context.Professores
+                .AnyAsync(p => p.ApplicationUserId == user.Id && !p.Ativo);
+            if (profInativo) return true;
+
+            var empresaInativa = await _context.Empresas
+                .AnyAsync(e => e.ApplicationUserId == user.Id && !e.Ativa);
+            return empresaInativa;
+        }
+
+        private async Task<bool> ProfessorDCPodeReporPasswordAsync(string targetUserId)
+        {
+            var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(currentUserId)) return false;
+
             var professor = await _context.Professores
-                .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo && p.DiretorCurso);
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ApplicationUserId == currentUserId && p.Ativo && p.DiretorCurso);
 
             if (professor == null) return false;
 
-            // Verificar que o utilizador alvo é um aluno do curso do DC
             var aluno = await _context.Alunos
+                .AsNoTracking()
                 .FirstOrDefaultAsync(a => a.ApplicationUserId == targetUserId);
 
             return aluno != null && aluno.CursoId == professor.CursoId;
         }
-
     }
 }

@@ -19,22 +19,6 @@
         </div>
     </div>
 
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            <i class="bi bi-check-circle"></i> @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
-    @if (TempData["Erro"] != null)
-    {
-        <div class="alert alert-danger alert-dismissible fade show">
-            <i class="bi bi-exclamation-triangle"></i> @TempData["Erro"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
     <div class="card shadow">
         <div class="card-header bg-white">
             <form method="get" class="d-flex gap-2 flex-wrap">
@@ -114,7 +98,10 @@
                                         </a>
                                         <button type="button" class="btn btn-sm btn-outline-danger"
                                                 title="Desativar"
-                                                onclick="confirmarDelete(@aluno.Id, '@aluno.Nome')">
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#modalDelete"
+                                                data-sg-form-action="@Url.Action("Delete", new { id = aluno.Id })"
+                                                data-sg-label="@aluno.Nome">
                                             <i class="bi bi-person-x"></i>
                                         </button>
                                     }
@@ -181,14 +168,14 @@
                         data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                Tens a certeza que queres desativar o aluno <strong id="nomeAluno"></strong>?
+                Tens a certeza que queres desativar o aluno <strong id="nomeAluno" data-sg-confirm-label></strong>?
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary"
                         data-bs-dismiss="modal">
                     Cancelar
                 </button>
-                <form id="formDelete" method="post">
+                <form id="formDelete" method="post" data-sg-confirm-form>
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-danger">
                         <i class="bi bi-person-x"></i> Desativar
@@ -198,13 +185,3 @@
         </div>
     </div>
 </div>
-
-@section Scripts {
-    <script>
-        function confirmarDelete(id, nome) {
-            document.getElementById('nomeAluno').textContent = nome;
-            document.getElementById('formDelete').action = '/Alunos/Delete/' + id;
-            new bootstrap.Modal(document.getElementById('modalDelete')).show();
-        }
-    </script>
-}

@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore SGEEP.Web/SGEEP.Web.sln
+
+      - name: Build
+        run: dotnet build SGEEP.Web/SGEEP.Web.sln --no-restore --configuration Release
+
+      - name: Test
+        run: dotnet test SGEEP.Web/SGEEP.Web.sln --no-build --configuration Release --verbosity normal
+
+      - name: Check vulnerable NuGet packages
+        run: |
+          output=$(dotnet list SGEEP.Web/SGEEP.Web.sln package --vulnerable --include-transitive)
+          echo "$output"
+          if echo "$output" | grep -E "^\s*>\s" >/dev/null; then
+            echo "::error::Vulnerable NuGet packages detected."
+            exit 1
+          fi

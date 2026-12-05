@@ -25,6 +25,8 @@ namespace SGEEP.Web.Services
         private readonly SupabaseClient _storage;
         private readonly SupabaseSettings _settings;
         private readonly ILogger<SupabaseStorageService> _logger;
+        private readonly TimeSpan _timeout;
+        private readonly int _signedUrlSegundos;
 
         public SupabaseStorageService(
             IOptions<SupabaseSettings> opcoes,
@@ -39,6 +41,9 @@ namespace SGEEP.Web.Services
                 throw new InvalidOperationException("Supabase:ServiceKey não está configurado.");
             if (string.IsNullOrWhiteSpace(_settings.NomeBucket))
                 throw new InvalidOperationException("Supabase:NomeBucket não está configurado.");
+
+            _timeout = TimeSpan.FromSeconds(_settings.TimeoutSegundos > 0 ? _settings.TimeoutSegundos : 60);
+            _signedUrlSegundos = _settings.SignedUrlSegundos > 0 ? _settings.SignedUrlSegundos : 60;
 
             // Aceita várias formas que os utilizadores podem copiar do dashboard:
             //   https://<ref>.supabase.co
@@ -66,14 +71,16 @@ namespace SGEEP.Web.Services
 
         public async Task<string> EnviarAsync(Stream conteudo, string nomeUnico, string contentType, CancellationToken ct = default)
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(_timeout);
+
             // O cliente Supabase.Storage (v2) aceita byte[] mas não Stream para
             // upload. Os relatórios estão limitados a 10MB pelo controller, por
-            // isso o buffer temporário cabe em memória sem problema. Se um dia
-            // o limite subir, substituir por upload em chunks via HTTP direto.
+            // isso o buffer temporário cabe em memória sem problema.
             byte[] bytes;
             using (var ms = new MemoryStream())
             {
-                await conteudo.CopyToAsync(ms, ct);
+                await conteudo.CopyToAsync(ms, cts.Token);
                 bytes = ms.ToArray();
             }
 
@@ -85,11 +92,9 @@ namespace SGEEP.Web.Services
                     new SupabaseFileOptions
                     {
                         ContentType = contentType,
-                        // CacheControl em segundos. Os relatórios não mudam após
-                        // upload (path é Guid+extensão), por isso podem ser cached.
                         CacheControl = "3600",
                         Upsert = false
-                    });
+                    }).WaitAsync(cts.Token);
 
                 return nomeUnico;
             }
@@ -103,15 +108,17 @@ namespace SGEEP.Web.Services
 
         public async Task ApagarAsync(string caminhoFicheiro, CancellationToken ct = default)
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(_timeout);
+
             try
             {
-                await _storage.From(_settings.NomeBucket).Remove(new List<string> { caminhoFicheiro });
+                await _storage.From(_settings.NomeBucket)
+                    .Remove(new List<string> { caminhoFicheiro })
+                    .WaitAsync(cts.Token);
             }
             catch (Exception ex)
             {
-                // Operação idempotente do ponto de vista do caller: log + propaga
-                // para que o caller decida (no Create, apagamos para fazer rollback
-                // de ficheiro órfão e não queremos esconder falhas).
                 _logger.LogError(ex, "Falha ao apagar ficheiro {Key} no bucket {Bucket}",
                     caminhoFicheiro, _settings.NomeBucket);
                 throw;
@@ -120,6 +127,9 @@ namespace SGEEP.Web.Services
 
         public async Task<string> GerarUrlDownloadAsync(string caminhoFicheiro, string? nomeDownload = null, CancellationToken ct = default)
         {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(_timeout);
+
             try
             {
                 // Não passamos DownloadOptions ao cliente: a versão 2.4.1 do
@@ -127,9 +137,9 @@ namespace SGEEP.Web.Services
                 // `?token=...`, produzindo um URL inválido com dois `?` e o token
                 // a falhar como "Invalid Compact JWS". Geramos o URL assinado
                 // limpo e anexamos `&download=<nome>` à mão.
-                var url = await _storage.From(_settings.NomeBucket).CreateSignedUrl(
-                    caminhoFicheiro,
-                    _settings.SignedUrlSegundos);
+                var url = await _storage.From(_settings.NomeBucket)
+                    .CreateSignedUrl(caminhoFicheiro, _signedUrlSegundos)
+                    .WaitAsync(cts.Token);
 
                 if (string.IsNullOrWhiteSpace(url))
                     throw new InvalidOperationException(

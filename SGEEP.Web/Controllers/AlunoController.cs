@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -22,8 +22,11 @@ namespace SGEEP.Web.Controllers
 
         public async Task<IActionResult> MeuEstagio()
         {
-            var user = await _userManager.GetUserAsync(User);
+            var userId = _userManager.GetUserId(User);
+            if (string.IsNullOrEmpty(userId)) return Forbid();
+
             var aluno = await _context.Alunos
+                .AsNoTracking()
                 .Include(a => a.Curso)
                 .Include(a => a.Estagios)
                     .ThenInclude(e => e.Empresa)
@@ -33,13 +36,10 @@ namespace SGEEP.Web.Controllers
                     .ThenInclude(e => e.RegistoHoras)
                 .Include(a => a.Estagios)
                     .ThenInclude(e => e.Relatorios)
-                .FirstOrDefaultAsync(a => a.ApplicationUserId == user!.Id);
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(a => a.ApplicationUserId == userId && a.Ativo);
 
-            if (aluno == null)
-            {
-                TempData["Erro"] = "Perfil de aluno não encontrado.";
-                return RedirectToAction("Index", "Home");
-            }
+            if (aluno == null) return Forbid();
 
             return View(aluno);
         }

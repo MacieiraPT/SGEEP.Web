@@ -23,21 +23,6 @@
         </div>
     </div>
 
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            <i class="bi bi-check-circle"></i> @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-    @if (TempData["Erro"] != null)
-    {
-        <div class="alert alert-danger alert-dismissible fade show">
-            <i class="bi bi-exclamation-triangle"></i> @TempData["Erro"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-
     <div class="card shadow">
         <div class="card-header bg-white">
             <form method="get" class="d-flex gap-2 flex-wrap">
@@ -125,12 +110,18 @@
                                             </a>
                                             <button type="button" class="btn btn-sm btn-outline-success"
                                                     title="Ativar"
-                                                    onclick="confirmarAtivar(@estagio.Id, '@estagio.Aluno?.Nome')">
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#modalAtivar"
+                                                    data-sg-form-action="@Url.Action("Ativar", new { id = estagio.Id })"
+                                                    data-sg-label="@(estagio.Aluno?.Nome ?? "")">
                                                 <i class="bi bi-play-fill"></i>
                                             </button>
                                             <button type="button" class="btn btn-sm btn-outline-danger"
                                                     title="Cancelar"
-                                                    onclick="confirmarCancelar(@estagio.Id, '@estagio.Aluno?.Nome')">
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#modalCancelar"
+                                                    data-sg-form-action="@Url.Action("Cancelar", new { id = estagio.Id })"
+                                                    data-sg-label="@(estagio.Aluno?.Nome ?? "")">
                                                 <i class="bi bi-x-lg"></i>
                                             </button>
                                         }
@@ -142,7 +133,10 @@
                                             </a>
                                             <button type="button" class="btn btn-sm btn-outline-danger"
                                                     title="Cancelar"
-                                                    onclick="confirmarCancelar(@estagio.Id, '@estagio.Aluno?.Nome')">
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#modalCancelar"
+                                                    data-sg-form-action="@Url.Action("Cancelar", new { id = estagio.Id })"
+                                                    data-sg-label="@(estagio.Aluno?.Nome ?? "")">
                                                 <i class="bi bi-x-lg"></i>
                                             </button>
                                         }
@@ -210,12 +204,12 @@
                         data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                Tens a certeza que queres ativar o estágio de <strong id="nomeAtivar"></strong>?
+                Tens a certeza que queres ativar o estágio de <strong id="nomeAtivar" data-sg-confirm-label></strong>?
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary"
                         data-bs-dismiss="modal">Cancelar</button>
-                <form id="formAtivar" method="post">
+                <form id="formAtivar" method="post" data-sg-confirm-form>
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-success">
                         <i class="bi bi-play-fill"></i> Ativar
@@ -238,13 +232,13 @@
                         data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                Tens a certeza que queres cancelar o estágio de <strong id="nomeCancelar"></strong>?
+                Tens a certeza que queres cancelar o estágio de <strong id="nomeCancelar" data-sg-confirm-label></strong>?
                 Esta ação não pode ser revertida.
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary"
                         data-bs-dismiss="modal">Voltar</button>
-                <form id="formCancelar" method="post">
+                <form id="formCancelar" method="post" data-sg-confirm-form>
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-danger">
                         <i class="bi bi-x-lg"></i> Cancelar Estágio
@@ -254,19 +248,3 @@
         </div>
     </div>
 </div>
-
-@section Scripts {
-    <script>
-        function confirmarAtivar(id, nome) {
-            document.getElementById('nomeAtivar').textContent = nome;
-            document.getElementById('formAtivar').action = '/Estagios/Ativar/' + id;
-            new bootstrap.Modal(document.getElementById('modalAtivar')).show();
-        }
-
-        function confirmarCancelar(id, nome) {
-            document.getElementById('nomeCancelar').textContent = nome;
-            document.getElementById('formCancelar').action = '/Estagios/Cancelar/' + id;
-            new bootstrap.Modal(document.getElementById('modalCancelar')).show();
-        }
-    </script>
-}

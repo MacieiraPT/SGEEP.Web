@@ -1,4 +1,4 @@
-﻿@model IEnumerable<SGEEP.Core.Entities.RegistoHoras>
+@model IEnumerable<SGEEP.Core.Entities.RegistoHoras>
 @using SGEEP.Core.Enums
 @{
     ViewData["Title"] = "Registo de Horas";
@@ -18,10 +18,19 @@
             </p>
         </div>
         <div class="d-flex gap-2">
-            <a asp-controller="Estagios" asp-action="Details"
-               asp-route-id="@estagio?.Id" class="btn btn-outline-secondary">
-                <i class="bi bi-arrow-left"></i> Voltar ao Estágio
-            </a>
+            @if (User.IsInRole("Aluno"))
+            {
+                <a asp-controller="Aluno" asp-action="MeuEstagio" class="btn btn-outline-secondary">
+                    <i class="bi bi-arrow-left"></i> Voltar ao Estágio
+                </a>
+            }
+            else
+            {
+                <a asp-controller="Estagios" asp-action="Details"
+                   asp-route-id="@estagio?.Id" class="btn btn-outline-secondary">
+                    <i class="bi bi-arrow-left"></i> Voltar ao Estágio
+                </a>
+            }
             @if (User.IsInRole("Aluno") && estagio?.Estado == SGEEP.Core.Enums.EstadoEstagio.Ativo)
             {
                 <a asp-action="Create" asp-route-estagioId="@estagio?.Id"
@@ -31,21 +40,6 @@
             }
         </div>
     </div>
-
-    @if (TempData["Sucesso"] != null)
-    {
-        <div class="alert alert-success alert-dismissible fade show">
-            <i class="bi bi-check-circle"></i> @TempData["Sucesso"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
-    @if (TempData["Erro"] != null)
-    {
-        <div class="alert alert-danger alert-dismissible fade show">
-            <i class="bi bi-exclamation-triangle"></i> @TempData["Erro"]
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    }
 
     <!-- Progresso -->
     <div class="card shadow mb-4">

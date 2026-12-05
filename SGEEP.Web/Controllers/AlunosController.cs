@@ -1,11 +1,12 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
+using SGEEP.Core.Enums;
 using SGEEP.Infrastructure.Data;
-using System.Security.Claims;
 using SGEEP.Web.Helpers;
 using SGEEP.Web.Models;
 using SGEEP.Web.Models.ViewModels;
@@ -20,56 +21,52 @@ namespace SGEEP.Web.Controllers
         private readonly UserManager<IdentityUser> _userManager;
         private readonly AuditoriaService _auditoria;
         private readonly IEmailService _emailService;
+        private readonly ContaIdentityService _contaIdentity;
 
         public AlunosController(
             ApplicationDbContext context,
             UserManager<IdentityUser> userManager,
             AuditoriaService auditoria,
-            IEmailService emailService)
+            IEmailService emailService,
+            ContaIdentityService contaIdentity)
         {
             _context = context;
             _userManager = userManager;
             _auditoria = auditoria;
             _emailService = emailService;
+            _contaIdentity = contaIdentity;
         }
+
+        private bool EhApenasProfessor() =>
+            User.IsInRole("Professor") && !User.IsInRole("Administrador");
 
         // GET: Alunos
         public async Task<IActionResult> Index(string? pesquisa, int? cursoId, int? pagina)
         {
             var query = _context.Alunos
+                .AsNoTracking()
                 .Include(a => a.Curso)
                 .AsQueryable();
 
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var userEmail = User.Identity!.Name;
-                var professor = await _context.Professores
-                    .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
-
-                if (professor == null)
-                {
-                    TempData["Erro"] = "Perfil de professor não encontrado.";
-                    return View(new PaginatedList<Aluno>(new List<Aluno>(), 0, 1, 15));
-                }
+                var professor = await ObterProfessorAtualAsync();
+                if (professor == null) return Forbid();
 
                 query = query.Where(a => a.CursoId == professor.CursoId);
                 ViewBag.CursoFixo = true;
                 ViewBag.EhDiretorCurso = professor.DiretorCurso;
             }
 
-            if (!string.IsNullOrEmpty(pesquisa))
-                query = query.Where(a =>
-                    a.Nome.Contains(pesquisa) ||
-                    a.NumeroAluno.Contains(pesquisa) ||
-                    a.Email.Contains(pesquisa));
+            query = query.FiltrarContem(_context, pesquisa, a => a.Nome, a => a.NumeroAluno, a => a.Email);
 
-            if (cursoId.HasValue && !User.IsInRole("Professor"))
+            if (cursoId.HasValue && !EhApenasProfessor())
                 query = query.Where(a => a.CursoId == cursoId);
 
             ViewBag.Pesquisa = pesquisa;
             ViewBag.CursoId = cursoId;
             ViewBag.Cursos = new SelectList(
-                await _context.Cursos.Where(c => c.Ativo).ToListAsync(), "Id", "Nome");
+                await _context.Cursos.AsNoTracking().Where(c => c.Ativo).OrderBy(c => c.Nome).ToListAsync(), "Id", "Nome");
 
             return View(await PaginatedList<Aluno>.CreateAsync(
                 query.OrderBy(a => a.Nome), pagina ?? 1, 15));
@@ -79,17 +76,16 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var aluno = await _context.Alunos
+                .AsNoTracking()
                 .Include(a => a.Curso)
                 .Include(a => a.Estagios)
                 .FirstOrDefaultAsync(a => a.Id == id);
 
             if (aluno == null) return NotFound();
 
-            // Professor só pode ver alunos do seu curso
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
-
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null || aluno.CursoId != professor.CursoId)
                     return Forbid();
 
@@ -104,9 +100,9 @@ namespace SGEEP.Web.Controllers
         {
             var vm = new AlunoViewModel();
 
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null) return Forbid();
                 if (!professor.DiretorCurso)
                 {
@@ -126,10 +122,9 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create(AlunoViewModel vm)
         {
-            // Se professor, forçar CursoId do professor
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null) return Forbid();
                 if (!professor.DiretorCurso)
                 {
@@ -137,6 +132,7 @@ namespace SGEEP.Web.Controllers
                     return RedirectToAction(nameof(Index));
                 }
                 vm.CursoId = professor.CursoId;
+                ModelState.Remove(nameof(vm.CursoId));
                 ViewBag.CursoFixo = true;
             }
 
@@ -146,7 +142,13 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Verificar duplicados
+            if (!await _context.Cursos.AnyAsync(c => c.Id == vm.CursoId && c.Ativo))
+            {
+                ModelState.AddModelError("CursoId", "O curso selecionado não está ativo.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
             if (await _context.Alunos.AnyAsync(a => a.NumeroAluno == vm.NumeroAluno))
             {
                 ModelState.AddModelError("NumeroAluno", "Já existe um aluno com este número.");
@@ -168,7 +170,6 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
-            // Criar conta Identity com password temporária aleatória
             var user = new IdentityUser
             {
                 UserName = vm.Email,
@@ -189,7 +190,6 @@ namespace SGEEP.Web.Controllers
             await _userManager.AddToRoleAsync(user, "Aluno");
             await _userManager.AddClaimAsync(user, new Claim("MustChangePassword", "true"));
 
-            // Criar entidade Aluno
             var aluno = new Aluno
             {
                 Nome = vm.Nome,
@@ -204,16 +204,25 @@ namespace SGEEP.Web.Controllers
             };
 
             _context.Alunos.Add(aluno);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                await _contaIdentity.ApagarSeguroAsync(user);
+                ModelState.AddModelError("", "Não foi possível criar o aluno. Verifique se o NIF, número ou email já existem.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
 
             await _auditoria.RegistarAsync("Criar", "Aluno", aluno.Id, $"Aluno '{aluno.Nome}' criado com email {aluno.Email}");
 
-            // Enviar email com credenciais de acesso
             await _emailService.EnviarAsync(vm.Email,
                 "SGEEP — Conta Criada",
                 EmailTemplates.Envolver(
                     EmailTemplates.Saudacao(vm.Nome) +
-                    $"<p>Foi criada uma conta no SGEEP para si.</p>" +
+                    "<p>Foi criada uma conta no SGEEP para si.</p>" +
                     EmailTemplates.TabelaCredenciais(vm.Email, passwordTemporaria) +
                     EmailTemplates.CaixaAviso("Deverá alterar a password no primeiro acesso.") +
                     EmailTemplates.Assinatura()));
@@ -228,10 +237,9 @@ namespace SGEEP.Web.Controllers
             var aluno = await _context.Alunos.FindAsync(id);
             if (aluno == null) return NotFound();
 
-            // Professor só pode editar alunos do seu curso; apenas DC pode editar
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null || aluno.CursoId != professor.CursoId) return Forbid();
                 if (!professor.DiretorCurso)
                 {
@@ -264,10 +272,9 @@ namespace SGEEP.Web.Controllers
             var aluno = await _context.Alunos.FindAsync(id);
             if (aluno == null) return NotFound();
 
-            // Professor só pode editar alunos do seu curso; apenas DC pode editar
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null || aluno.CursoId != professor.CursoId) return Forbid();
                 if (!professor.DiretorCurso)
                 {
@@ -275,6 +282,7 @@ namespace SGEEP.Web.Controllers
                     return RedirectToAction(nameof(Index));
                 }
                 vm.CursoId = professor.CursoId;
+                ModelState.Remove(nameof(vm.CursoId));
                 ViewBag.CursoFixo = true;
             }
 
@@ -298,6 +306,22 @@ namespace SGEEP.Web.Controllers
                 return View(vm);
             }
 
+            if (!vm.Ativo && aluno.Ativo &&
+                await _context.Estagios.AnyAsync(e => e.AlunoId == id && e.Estado == EstadoEstagio.Ativo))
+            {
+                ModelState.AddModelError("Ativo", "Não é possível desativar o aluno enquanto tiver um estágio ativo.");
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
+            var sync = await _contaIdentity.SincronizarAsync(aluno.ApplicationUserId, vm.Email, vm.Ativo);
+            if (!sync.Sucesso)
+            {
+                ModelState.AddModelError(sync.ErroEmail != null ? "Email" : "", sync.ErroEmail ?? sync.ErroGeral!);
+                vm.Cursos = await GetCursosSelectList();
+                return View(vm);
+            }
+
             aluno.Nome = vm.Nome;
             aluno.Email = vm.Email;
             aluno.Telefone = vm.Telefone;
@@ -309,6 +333,8 @@ namespace SGEEP.Web.Controllers
 
             await _context.SaveChangesAsync();
 
+            await _auditoria.RegistarAsync("Editar", "Aluno", aluno.Id, $"Aluno '{aluno.Nome}' editado");
+
             TempData["Sucesso"] = $"Aluno {aluno.Nome} atualizado com sucesso!";
             return RedirectToAction(nameof(Index));
         }
@@ -318,16 +344,12 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
-            var aluno = await _context.Alunos
-                .Include(a => a.Estagios)
-                .FirstOrDefaultAsync(a => a.Id == id);
-
+            var aluno = await _context.Alunos.FindAsync(id);
             if (aluno == null) return NotFound();
 
-            // Professor só pode desativar alunos do seu curso; apenas DC pode desativar
-            if (User.IsInRole("Professor"))
+            if (EhApenasProfessor())
             {
-                var professor = await ObterProfessorAtual();
+                var professor = await ObterProfessorAtualAsync();
                 if (professor == null || aluno.CursoId != professor.CursoId) return Forbid();
                 if (!professor.DiretorCurso)
                 {
@@ -336,23 +358,13 @@ namespace SGEEP.Web.Controllers
                 }
             }
 
-            if (aluno.Estagios.Any(e => e.Estado == SGEEP.Core.Enums.EstadoEstagio.Ativo))
+            if (await _context.Estagios.AnyAsync(e => e.AlunoId == id && e.Estado == EstadoEstagio.Ativo))
             {
                 TempData["Erro"] = $"Não é possível desativar o aluno {aluno.Nome} porque tem um estágio ativo.";
                 return RedirectToAction(nameof(Index));
             }
 
-            // Bloquear conta Identity
-            if (aluno.ApplicationUserId != null)
-            {
-                var user = await _userManager.FindByIdAsync(aluno.ApplicationUserId);
-                if (user != null)
-                {
-                    user.LockoutEnabled = true;
-                    user.LockoutEnd = DateTimeOffset.MaxValue;
-                    await _userManager.UpdateAsync(user);
-                }
-            }
+            await _contaIdentity.BloquearContaAsync(aluno.ApplicationUserId);
 
             aluno.Ativo = false;
             await _context.SaveChangesAsync();
@@ -366,6 +378,7 @@ namespace SGEEP.Web.Controllers
         private async Task<IEnumerable<SelectListItem>> GetCursosSelectList()
         {
             return await _context.Cursos
+                .AsNoTracking()
                 .Where(c => c.Ativo)
                 .OrderBy(c => c.Nome)
                 .Select(c => new SelectListItem
@@ -376,12 +389,15 @@ namespace SGEEP.Web.Controllers
                 .ToListAsync();
         }
 
-        private async Task<Professor?> ObterProfessorAtual()
+        private async Task<Professor?> ObterProfessorAtualAsync()
         {
-            if (!User.IsInRole("Professor")) return null;
-            var userEmail = User.Identity!.Name;
+            if (!EhApenasProfessor()) return null;
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrEmpty(userId)) return null;
+
             return await _context.Professores
-                .FirstOrDefaultAsync(p => p.Email == userEmail && p.Ativo);
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ApplicationUserId == userId && p.Ativo);
         }
     }
 }

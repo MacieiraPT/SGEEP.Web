@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SGEEP.Core.Entities;
 using SGEEP.Infrastructure.Data;
+using SGEEP.Web.Helpers;
 using SGEEP.Web.Models;
 using SGEEP.Web.Models.ViewModels;
 using SGEEP.Web.Services;
@@ -24,12 +25,9 @@ namespace SGEEP.Web.Controllers
         // GET: Cursos
         public async Task<IActionResult> Index(string? pesquisa, int? pagina)
         {
-            var query = _context.Cursos.AsQueryable();
-
-            if (!string.IsNullOrEmpty(pesquisa))
-                query = query.Where(c =>
-                    c.Nome.Contains(pesquisa) ||
-                    c.Codigo.Contains(pesquisa));
+            var query = _context.Cursos
+                .AsNoTracking()
+                .FiltrarContem(_context, pesquisa, c => c.Nome, c => c.Codigo);
 
             ViewBag.Pesquisa = pesquisa;
             return View(await PaginatedList<Curso>.CreateAsync(
@@ -40,8 +38,10 @@ namespace SGEEP.Web.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var curso = await _context.Cursos
+                .AsNoTracking()
                 .Include(c => c.Alunos)
                 .Include(c => c.Professores)
+                .AsSplitQuery()
                 .FirstOrDefaultAsync(c => c.Id == id);
 
             if (curso == null) return NotFound();
@@ -61,7 +61,7 @@ namespace SGEEP.Web.Controllers
         {
             if (!ModelState.IsValid) return View(vm);
 
-            if (await _context.Cursos.AnyAsync(c => c.Codigo == vm.Codigo && !string.IsNullOrEmpty(vm.Codigo)))
+            if (!string.IsNullOrEmpty(vm.Codigo) && await _context.Cursos.AnyAsync(c => c.Codigo == vm.Codigo))
             {
                 ModelState.AddModelError("Codigo", "Já existe um curso com este código.");
                 return View(vm);
@@ -110,9 +110,15 @@ namespace SGEEP.Web.Controllers
             var curso = await _context.Cursos.FindAsync(id);
             if (curso == null) return NotFound();
 
-            if (await _context.Cursos.AnyAsync(c => c.Codigo == vm.Codigo && c.Id != id && !string.IsNullOrEmpty(vm.Codigo)))
+            if (!string.IsNullOrEmpty(vm.Codigo) && await _context.Cursos.AnyAsync(c => c.Codigo == vm.Codigo && c.Id != id))
             {
                 ModelState.AddModelError("Codigo", "Já existe um curso com este código.");
+                return View(vm);
+            }
+
+            if (!vm.Ativo && curso.Ativo && await TemMembrosAtivosAsync(id))
+            {
+                ModelState.AddModelError("Ativo", "Não é possível desativar o curso porque tem alunos ou professores ativos.");
                 return View(vm);
             }
 
@@ -134,14 +140,10 @@ namespace SGEEP.Web.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
-            var curso = await _context.Cursos
-                .Include(c => c.Alunos)
-                .Include(c => c.Professores)
-                .FirstOrDefaultAsync(c => c.Id == id);
-
+            var curso = await _context.Cursos.FindAsync(id);
             if (curso == null) return NotFound();
 
-            if (curso.Alunos.Any(a => a.Ativo) || curso.Professores.Any(p => p.Ativo))
+            if (await TemMembrosAtivosAsync(id))
             {
                 TempData["Erro"] = $"Não é possível desativar o curso {curso.Nome} porque tem alunos ou professores ativos.";
                 return RedirectToAction(nameof(Index));
@@ -155,5 +157,9 @@ namespace SGEEP.Web.Controllers
             TempData["Sucesso"] = $"Curso {curso.Nome} desativado com sucesso!";
             return RedirectToAction(nameof(Index));
         }
+
+        private async Task<bool> TemMembrosAtivosAsync(int cursoId) =>
+            await _context.Alunos.AnyAsync(a => a.CursoId == cursoId && a.Ativo) ||
+            await _context.Professores.AnyAsync(p => p.CursoId == cursoId && p.Ativo);
     }
 }

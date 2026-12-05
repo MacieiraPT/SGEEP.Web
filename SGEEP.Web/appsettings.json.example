@@ -1,7 +1,8 @@
 {
   "ConnectionStrings": {
     // Set via environment variable: ConnectionStrings__DefaultConnection
-    // e.g. export ConnectionStrings__DefaultConnection="User Id=...;Password=...;Server=...;Port=5432;Database=postgres"
+    // e.g. export ConnectionStrings__DefaultConnection="Host=<host>;Port=5432;Database=postgres;Username=<user>;Password=<password>;SSL Mode=Require"
+    // Evite "Trust Server Certificate=true" em produção para manter a verificação TLS ativa.
     "DefaultConnection": ""
   },
   "Logging": {
